@@ -5,8 +5,9 @@ import javafx.stage.Stage;
 
 public class Main extends Application {
     @Override
-    public void start(Stage stage) throws Exception {
-        // TODO
+    public void start(Stage primaryStage) throws Exception {
+        SceneRouter router = new SceneRouter(primaryStage);
+        router.showLogin();
     }
 
     public static void main(String[] args) {
