@@ -33,3 +33,10 @@ build/
 
 ### Mac OS ###
 .DS_Store
+
+### Deploy & Docker ###
+deploy/.env
+deploy/data/
+
+### Amplicode ###
+/amplicode.xml
