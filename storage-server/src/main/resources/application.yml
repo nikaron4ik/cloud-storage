@@ -15,3 +15,8 @@ spring:
 
   flyway:
     enabled: true
+
+storage:
+  jwt:
+    secret: ${JWT_SECRET:c3VwZXItc2VjcmV0LWtleS1mb3ItbG9jYWwtZGV2ZWxvcG1lbnQtb25seS1kby1ub3QtdXNl}
+  default-quota-bytes: ${STORAGE_DEFAULT_QUOTA_BYTES:5368709120}
