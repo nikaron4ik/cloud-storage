@@ -6,14 +6,13 @@ import javafx.fxml.FXML;
 import javafx.scene.control.ProgressBar;
 
 public class MainController {
-    /*@FXML
+    @FXML
     private ProgressBar quotaProgressBar;
 
     @FXML
     public void initialize() {
         quotaProgressBar.setProgress(0.45);
     }
-    */
 
     @FXML
     public void onLogoutClick(ActionEvent actionEvent) {
