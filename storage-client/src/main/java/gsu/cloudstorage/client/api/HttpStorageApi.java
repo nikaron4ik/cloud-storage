@@ -32,12 +32,12 @@ public class HttpStorageApi implements StorageApi {
     }
 
     @Override
-    public TokenPair refresh(RefreshToken request) throws ApiException, NetworkException {
+    public TokenPair refresh(RefreshRequest request) throws ApiException, NetworkException {
         throw new UnsupportedOperationException("Будет реализовано при подключении реального сервера");
     }
 
     @Override
-    public void logout(RefreshToken request) throws ApiException, NetworkException {
+    public void logout(RefreshRequest request) throws ApiException, NetworkException {
         throw new UnsupportedOperationException("Будет реализовано при подключении реального сервера");
     }
 

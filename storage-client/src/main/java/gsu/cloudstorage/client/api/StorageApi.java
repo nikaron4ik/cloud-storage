@@ -9,8 +9,8 @@ import java.util.function.LongConsumer;
 public interface StorageApi {
     TokenPair register(RegisterRequest request) throws ApiException, NetworkException;
     TokenPair login(LoginRequest request) throws ApiException, NetworkException;
-    TokenPair refresh(RefreshToken request) throws ApiException, NetworkException;
-    void logout(RefreshToken request) throws ApiException, NetworkException;
+    TokenPair refresh(RefreshRequest request) throws ApiException, NetworkException;
+    void logout(RefreshRequest request) throws ApiException, NetworkException;
 
     UserDto getMe() throws ApiException, NetworkException;
 

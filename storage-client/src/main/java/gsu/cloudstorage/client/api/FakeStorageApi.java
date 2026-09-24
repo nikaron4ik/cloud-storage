@@ -38,13 +38,13 @@ public class FakeStorageApi implements StorageApi {
     }
 
     @Override
-    public TokenPair refresh(RefreshToken request) throws ApiException, NetworkException {
+    public TokenPair refresh(RefreshRequest request) throws ApiException, NetworkException {
         simulateDelay();
         return new TokenPair("new-access-token", "new-refresh-token");
     }
 
     @Override
-    public void logout(RefreshToken request) throws ApiException, NetworkException {
+    public void logout(RefreshRequest request) throws ApiException, NetworkException {
         simulateDelay();
     }
 
