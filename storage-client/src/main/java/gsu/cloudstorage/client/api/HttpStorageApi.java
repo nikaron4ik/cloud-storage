@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import gsu.cloudstorage.api.ApiPaths;
 import gsu.cloudstorage.api.dto.*;
 import gsu.cloudstorage.client.session.ClientConfig;
 import gsu.cloudstorage.client.session.Session;
@@ -14,13 +15,6 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.file.Path;
-import java.time.Duration;
-import java.util.UUID;
-import java.util.function.LongConsumer;
-
-import java.io.InputStream;
-import java.net.http.HttpClient;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.UUID;
@@ -43,17 +37,17 @@ public class HttpStorageApi implements StorageApi {
 
     @Override
     public TokenPair register(RegisterRequest request) throws ApiException, NetworkException {
-        return post("/api/auth/register", request, TokenPair.class, false);
+        return post(ApiPaths.V1 + "/auth/register", request, TokenPair.class, false);
     }
 
     @Override
     public TokenPair login(LoginRequest request) throws ApiException, NetworkException {
-        return post("/api/auth/login", request, TokenPair.class, false);
+        return post(ApiPaths.V1 + "/auth/login", request, TokenPair.class, false);
     }
 
     @Override
     public UserDto getMe() throws ApiException, NetworkException {
-        return get("/api/users/me", UserDto.class, true);
+        return get(ApiPaths.V1 + "/me", UserDto.class, true);
     }
 
     private <T> T post(String path, Object body, Class<T> responseType, boolean authRequired)

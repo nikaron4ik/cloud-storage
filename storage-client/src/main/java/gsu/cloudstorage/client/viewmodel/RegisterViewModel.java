@@ -43,7 +43,7 @@ public class RegisterViewModel {
 
         CompletableFuture.runAsync(() -> {
            try {
-               RegisterRequest request = new RegisterRequest(currentName, currentEmail, currentPassword);
+               RegisterRequest request = new RegisterRequest(currentEmail, currentPassword, currentName);
 
                api.register(request);
                Platform.runLater(onSuccess);
