@@ -1,6 +1,7 @@
 package gsu.cloudstorage.client.view;
 
 import gsu.cloudstorage.client.api.FakeStorageApi;
+import gsu.cloudstorage.client.api.HttpStorageApi;
 import gsu.cloudstorage.client.app.SceneRouter;
 import gsu.cloudstorage.client.viewmodel.RegisterViewModel;
 import javafx.event.ActionEvent;
@@ -25,7 +26,7 @@ public class RegisterController {
 
     @FXML
     public void initialize() {
-        viewModel = new RegisterViewModel(new FakeStorageApi());
+        viewModel = new RegisterViewModel(new HttpStorageApi());
 
         nameField.textProperty().bindBidirectional(viewModel.nameProperty());
         emailField.textProperty().bindBidirectional(viewModel.emailProperty());
