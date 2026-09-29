@@ -31,6 +31,10 @@ public class SceneRouter {
         loadScene("/view/main.fxml");
     }
 
+    public void showRegister() {
+        loadScene("/view/register.fxml");
+    }
+
     private void loadScene(String fxmlPath) {
         try {
             URL resource = getClass().getResource(fxmlPath);

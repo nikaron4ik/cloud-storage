@@ -18,14 +18,16 @@
     <PasswordField fx:id="passwordField" promptText="Пароль" maxWidth="260"
                    style="-fx-background-radius: 8; -fx-padding: 10; -fx-border-color: #e5e5ea; -fx-border-radius: 8; -fx-background-color: #f2f2f7;"/>
 
+    <Label fx:id="errorLabel" textFill="#ff3b30" style="-fx-font-weight: bold;"/>
+
     <HBox spacing="15" alignment="CENTER" style="-fx-padding: 10 0 0 0;">
-        <Button text="Войти" onAction="#onLoginClick"
-                style="-fx-background-color: #007AFF; -fx-text-fill: white; -fx-background-radius: 8; -fx-padding: 10 25; -fx-font-weight: bold; -fx-cursor: hand;"/>
-        <Button text="Регистрация"
-                style="-fx-background-color: transparent; -fx-text-fill: #007AFF; -fx-cursor: hand; -fx-font-weight: bold; -fx-padding: 10 15;" />
+        <Button fx:id="loginButton" text="Войти" onAction="#onLoginClick"
+        style="-fx-background-color: #007AFF; -fx-text-fill: white; -fx-background-radius: 8; -fx-padding: 10 25; -fx-font-weight: bold; -fx-cursor: hand;"/>
+
+        <Button text="Регистрация" onAction="#onRegisterClick"
+        style="-fx-background-color: transparent; -fx-text-fill: #007AFF; -fx-cursor: hand; -fx-font-weight: bold; -fx-padding: 10 15;" />
     </HBox>
 
-    <Label fx:id="errorLabel" textFill="#ff3b30" visible="false" style="-fx-font-weight: bold;"/>
-    <ProgressIndicator fx:id="busyIndicator" visible="false" />
+    <ProgressIndicator fx:id="busyIndicator" prefHeight="25.0" prefWidth="25.0" />
 
 </VBox>
