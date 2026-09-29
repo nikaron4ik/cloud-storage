@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+
+<VBox alignment="CENTER" spacing="15.0"
+      xmlns="http://javafx.com/javafx/21"
+      xmlns:fx="http://javafx.com/fxml/1"
+      fx:controller="gsu.cloudstorage.client.view.RegisterController"
+      prefHeight="600.0" prefWidth="900.0"
+      style="-fx-background-color: #ffffff;">
+
+    <Label text="Регистрация в CloudDrive"
+           style="-fx-font-size: 24px; -fx-font-weight: bold; -fx-text-fill: #1c1c1e; -fx-padding: 0 0 10 0;"/>
+
+    <TextField fx:id="nameField" promptText="Ваше имя" maxWidth="260"
+               style="-fx-background-radius: 8; -fx-padding: 10; -fx-border-color: #e5e5ea; -fx-border-radius: 8; -fx-background-color: #f2f2f7;"/>
+
+    <TextField fx:id="emailField" promptText="Email" maxWidth="260"
+               style="-fx-background-radius: 8; -fx-padding: 10; -fx-border-color: #e5e5ea; -fx-border-radius: 8; -fx-background-color: #f2f2f7;"/>
+
+    <PasswordField fx:id="passwordField" promptText="Пароль" maxWidth="260"
+                   style="-fx-background-radius: 8; -fx-padding: 10; -fx-border-color: #e5e5ea; -fx-border-radius: 8; -fx-background-color: #f2f2f7;"/>
+
+    <Label fx:id="errorLabel" textFill="#ff3b30" style="-fx-font-weight: bold;"/>
+
+    <HBox spacing="15" alignment="CENTER" style="-fx-padding: 10 0 0 0;">
+        <Button fx:id="registerButton" text="Создать аккаунт" onAction="#onRegisterClick"
+                style="-fx-background-color: #007AFF; -fx-text-fill: white; -fx-background-radius: 8; -fx-padding: 10 20; -fx-font-weight: bold; -fx-cursor: hand;"/>
+
+        <Button text="Назад ко входу" onAction="#onBackToLoginClick"
+                style="-fx-background-color: transparent; -fx-text-fill: #007AFF; -fx-cursor: hand; -fx-font-weight: bold; -fx-padding: 10 15;" />
+    </HBox>
+
+    <ProgressIndicator fx:id="busyIndicator" prefHeight="25.0" prefWidth="25.0" />
+
+</VBox>
