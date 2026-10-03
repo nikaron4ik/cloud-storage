@@ -1,4 +1,6 @@
 # Cloud Storage
+[![CI](https://github.com/nikaron4ik/cloud-storage/actions/workflows/ci.yml/badge.svg)](https://github.com/nikaron4ik/cloud-storage/actions/workflows/ci.yml)
+
 Проект облачного хранилища файлов (Java Spring Boot + JavaFX).
 
 Подробное описание и архитектура находятся в [ARCHITECTURE.md](docs/ARCHITECTURE.md).

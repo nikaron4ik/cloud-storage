@@ -1,0 +1,17 @@
+FROM maven:3.9-eclipse-temurin-21 AS build
+WORKDIR /src
+COPY pom.xml .
+COPY storage-api/pom.xml storage-api/
+COPY storage-server/pom.xml storage-server/
+COPY storage-client/pom.xml storage-client/
+RUN mvn -B -q -pl storage-server -am dependency:go-offline
+COPY storage-api storage-api
+COPY storage-server storage-server
+RUN mvn -B -q -pl storage-server -am -DskipTests package
+
+FROM eclipse-temurin:21-jre
+WORKDIR /app
+COPY --from=build /src/storage-server/target/storage-server-*.jar app.jar
+RUN mkdir -p /data/files /data/tmp
+EXPOSE 8080
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "app.jar"]

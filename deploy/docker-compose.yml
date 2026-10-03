@@ -16,5 +16,26 @@ services:
       retries: 10
     restart: unless-stopped
 
+  server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.server
+    image: cloud-storage/server:dev
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/storage
+      SPRING_DATASOURCE_USERNAME: storage
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
+      STORAGE_ROOT: /data
+      STORAGE_JWT_SECRET: ${JWT_SECRET}
+      STORAGE_DEFAULT_QUOTA_BYTES: "5368709120"
+    volumes:
+      - ./data:/data
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
 volumes:
   pgdata:
