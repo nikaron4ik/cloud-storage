@@ -6,8 +6,6 @@ import gsu.cloudstorage.api.dto.RefreshRequest;
 import gsu.cloudstorage.api.dto.RegisterRequest;
 import gsu.cloudstorage.api.dto.TokenPair;
 import gsu.cloudstorage.server.BaseIntegrationTest;
-import gsu.cloudstorage.server.common.ConflictException;
-import gsu.cloudstorage.server.common.UnauthorizedException;
 import gsu.cloudstorage.server.user.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -20,6 +18,7 @@ import tools.jackson.databind.ObjectMapper;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @AutoConfigureMockMvc
@@ -50,7 +49,9 @@ public class AuthIntegrationTest extends BaseIntegrationTest {
         mockMvc.perform(post(ApiPaths.V1 + "/auth/register")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(request)))
-                .andExpect(status().isOk());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessToken").isNotEmpty())
+                .andExpect(jsonPath("$.refreshToken").isNotEmpty());
     }
 
     @Test
@@ -61,13 +62,12 @@ public class AuthIntegrationTest extends BaseIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isOk());
-        Exception exception = assertThrows(Exception.class, () -> {
-            mockMvc.perform(post(ApiPaths.V1 + "/auth/register")
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content(objectMapper.writeValueAsString(request)));
-        });
 
-        assertInstanceOf(ConflictException.class, exception.getCause());
+        mockMvc.perform(post(ApiPaths.V1 + "/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("USER_EMAIL_TAKEN"));
     }
 
     @Test
@@ -79,13 +79,12 @@ public class AuthIntegrationTest extends BaseIntegrationTest {
 
         LoginRequest loginReq = new LoginRequest("login@test.com", "wrongpassword");
 
-        Exception exception = assertThrows(Exception.class, () -> {
-            mockMvc.perform(post(ApiPaths.V1 + "/auth/login")
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .content(objectMapper.writeValueAsString(loginReq)));
-        });
+        mockMvc.perform(post(ApiPaths.V1 + "/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(loginReq)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("AUTH_INVALID_CREDENTIALS"));
 
-        assertInstanceOf(UnauthorizedException.class, exception.getCause());
     }
 
     @Test
@@ -130,15 +129,14 @@ public class AuthIntegrationTest extends BaseIntegrationTest {
         RefreshRequest refreshReq = new RefreshRequest(initialTokens.refreshToken());
         mockMvc.perform(post(ApiPaths.V1 + "/auth/refresh")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(refreshReq)));
+                        .content(objectMapper.writeValueAsString(refreshReq)))
+                .andExpect(status().isOk());
 
-        Exception exception = assertThrows(Exception.class, () -> {
-            mockMvc.perform(post(ApiPaths.V1 + "/auth/refresh")
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content(objectMapper.writeValueAsString(refreshReq)));
-        });
-
-        assertInstanceOf(UnauthorizedException.class, exception.getCause());
+        mockMvc.perform(post(ApiPaths.V1 + "/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(refreshReq)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("AUTH_TOKEN_INVALID"));
 
         boolean allRevoked = refreshTokenRepository.findAll().stream()
                 .allMatch(token -> token.getRevokedAt() != null);
