@@ -5,6 +5,7 @@ import gsu.cloudstorage.api.dto.ErrorCode;
 import gsu.cloudstorage.api.dto.UserDto;
 import gsu.cloudstorage.server.auth.CurrentUser;
 import gsu.cloudstorage.server.common.UnauthorizedException;
+import io.swagger.v3.oas.annotations.Parameter;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -22,7 +23,7 @@ public class MeController {
     }
 
     @GetMapping
-    public UserDto getMe(@CurrentUser UUID userId) {
+    public UserDto getMe(@Parameter(hidden = true) @CurrentUser UUID userId) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new UnauthorizedException(ErrorCode.AUTH_TOKEN_INVALID));
 

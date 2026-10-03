@@ -2,16 +2,13 @@ package gsu.cloudstorage.server.common;
 
 import gsu.cloudstorage.api.dto.ErrorCode;
 
-public class ConflictException extends RuntimeException {
-
-    private final ErrorCode errorCode;
+public class ConflictException extends AppException {
 
     public ConflictException(ErrorCode errorCode) {
-        super(errorCode.name());
-        this.errorCode = errorCode;
+        super(errorCode);
     }
 
-    public ErrorCode getErrorCode() {
-        return errorCode;
+    public ConflictException(ErrorCode errorCode, String message) {
+        super(errorCode, message);
     }
 }

@@ -40,6 +40,7 @@ public class SecurityConfig {
                                 "/actuator/health",
                                 "/swagger-ui/**",
                                 "/v3/api-docs/**",
+                                "/v3/api-docs.yaml",
                                 "/public/**"
                         ).permitAll()
                         .anyRequest().authenticated()

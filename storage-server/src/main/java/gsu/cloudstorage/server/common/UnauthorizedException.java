@@ -2,16 +2,13 @@ package gsu.cloudstorage.server.common;
 
 import gsu.cloudstorage.api.dto.ErrorCode;
 
-public class UnauthorizedException extends RuntimeException {
-
-    private final ErrorCode errorCode;
+public class UnauthorizedException extends AppException {
 
     public UnauthorizedException(ErrorCode errorCode) {
-        super(errorCode.name());
-        this.errorCode = errorCode;
+        super(errorCode);
     }
 
-    public ErrorCode getErrorCode() {
-        return errorCode;
+    public UnauthorizedException(ErrorCode errorCode, String message) {
+        super(errorCode, message);
     }
 }
