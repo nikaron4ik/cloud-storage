@@ -6,26 +6,33 @@ import gsu.cloudstorage.server.common.ConflictException;
 import gsu.cloudstorage.server.common.UnauthorizedException;
 import gsu.cloudstorage.server.user.User;
 import gsu.cloudstorage.server.user.UserRepository;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Base64;
-import java.util.UUID;
+import java.util.Locale;
 
 @Service
 public class AuthService {
+
+    private static final int REFRESH_TOKEN_BYTES = 32;
+    private static final long REFRESH_TOKEN_DAYS = 30;
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final RefreshTokenRepository refreshTokenRepository;
     private final long defaultQuotaBytes;
+    private final SecureRandom secureRandom = new SecureRandom();
 
     public AuthService(UserRepository userRepository,
                        PasswordEncoder passwordEncoder,
@@ -41,47 +48,43 @@ public class AuthService {
 
     @Transactional
     public TokenPair register(String email, String rawPassword, String displayName) {
+        String normalizedEmail = normalizeEmail(email);
 
-        if (userRepository.existsByEmail(email)) {
+        if (userRepository.existsByEmail(normalizedEmail)) {
             throw new ConflictException(ErrorCode.USER_EMAIL_TAKEN);
         }
 
         User user = new User();
-        user.setEmail(email);
+        user.setEmail(normalizedEmail);
         user.setPasswordHash(passwordEncoder.encode(rawPassword));
         user.setDisplayName(displayName);
         user.setQuotaBytes(defaultQuotaBytes);
         user.setUsedBytes(0L);
-        user = userRepository.save(user);
 
-        String accessToken = jwtService.generateAccessToken(user);
-        String rawRefreshToken = createAndSaveRefreshToken(user);
+        try {
+            user = userRepository.saveAndFlush(user);
+        } catch (DataIntegrityViolationException e) {
+            throw new ConflictException(ErrorCode.USER_EMAIL_TAKEN);
+        }
 
-        return new TokenPair(accessToken, rawRefreshToken);
+        return issueTokens(user);
     }
 
     @Transactional
-    public TokenPair login(String email, String rawPassowrd) {
-
-        User user = userRepository.findByEmail(email)
+    public TokenPair login(String email, String rawPassword) {
+        User user = userRepository.findByEmail(normalizeEmail(email))
                 .orElseThrow(() -> new UnauthorizedException(ErrorCode.AUTH_INVALID_CREDENTIALS));
 
-        if (!passwordEncoder.matches(rawPassowrd, user.getPasswordHash())) {
+        if (!passwordEncoder.matches(rawPassword, user.getPasswordHash())) {
             throw new UnauthorizedException(ErrorCode.AUTH_INVALID_CREDENTIALS);
         }
 
-        String accessToken = jwtService.generateAccessToken(user);
-        String rawRefreshToken = createAndSaveRefreshToken(user);
-
-        return new TokenPair(accessToken, rawRefreshToken);
-
+        return issueTokens(user);
     }
 
     @Transactional(noRollbackFor = UnauthorizedException.class)
     public TokenPair refresh(String rawRefreshToken) {
-        String tokenHash = hashToken(rawRefreshToken);
-
-        RefreshToken token = refreshTokenRepository.findByTokenHash(tokenHash)
+        RefreshToken token = refreshTokenRepository.findByTokenHash(hashToken(rawRefreshToken))
                 .orElseThrow(() -> new UnauthorizedException(ErrorCode.AUTH_TOKEN_INVALID));
 
         if (token.getRevokedAt() != null) {
@@ -96,46 +99,50 @@ public class AuthService {
         token.setRevokedAt(Instant.now());
         refreshTokenRepository.save(token);
 
-        User user = token.getUser();
-        String newAccessToken = jwtService.generateAccessToken(user);
-        String newRawRefreshToken = createAndSaveRefreshToken(user);
-
-        return new TokenPair(newAccessToken, newRawRefreshToken);
+        return issueTokens(token.getUser());
     }
 
     @Transactional
     public void logout(String rawRefreshToken) {
-        String tokenHash = hashToken(rawRefreshToken);
-
-        refreshTokenRepository.findByTokenHash(tokenHash).ifPresent(token -> {
-            token.setRevokedAt(Instant.now());
-            refreshTokenRepository.save(token);
+        refreshTokenRepository.findByTokenHash(hashToken(rawRefreshToken)).ifPresent(token -> {
+            if (token.getRevokedAt() == null) {
+                token.setRevokedAt(Instant.now());
+                refreshTokenRepository.save(token);
+            }
         });
     }
 
-    private String createAndSaveRefreshToken(User user) {
-        String rawToken = UUID.randomUUID().toString() + "-" + UUID.randomUUID().toString();
+    private TokenPair issueTokens(User user) {
+        String accessToken = jwtService.generateAccessToken(user);
+        String refreshToken = createAndSaveRefreshToken(user);
+        return new TokenPair(accessToken, refreshToken);
+    }
 
-        String tokenHash = hashToken(rawToken);
+    private String createAndSaveRefreshToken(User user) {
+        byte[] bytes = new byte[REFRESH_TOKEN_BYTES];
+        secureRandom.nextBytes(bytes);
+        String rawToken = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
 
         RefreshToken refreshToken = new RefreshToken();
         refreshToken.setUser(user);
-        refreshToken.setTokenHash(tokenHash);
-        refreshToken.setExpiresAt(Instant.now().plus(30, ChronoUnit.DAYS));
-
+        refreshToken.setTokenHash(hashToken(rawToken));
+        refreshToken.setExpiresAt(Instant.now().plus(REFRESH_TOKEN_DAYS, ChronoUnit.DAYS));
         refreshTokenRepository.save(refreshToken);
 
         return rawToken;
     }
 
+    private static String normalizeEmail(String email) {
+        return email.trim().toLowerCase(Locale.ROOT);
+    }
+
     private String hashToken(String token) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] hash = digest.digest(token.getBytes());
-
+            byte[] hash = digest.digest(token.getBytes(StandardCharsets.UTF_8));
             return Base64.getEncoder().encodeToString(hash);
         } catch (NoSuchAlgorithmException e) {
-            throw new RuntimeException("SHA-256 algorithm not found", e);
+            throw new RuntimeException("SHA-256 недоступен в данной JVM", e);
         }
     }
 }

@@ -3,18 +3,19 @@ package gsu.cloudstorage.server.common;
 import gsu.cloudstorage.api.dto.ErrorCode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.ProblemDetail;
-import org.springframework.http.ResponseEntity;
+import org.springframework.http.*;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 @RestControllerAdvice
-public class ApiExceptionHandler {
+public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
 
@@ -29,25 +30,42 @@ public class ApiExceptionHandler {
         return ResponseEntity.status(status).body(problemDetail);
     }
 
-    @ExceptionHandler(MethodArgumentNotValidException.class)
-    public ResponseEntity<ProblemDetail> handleValidationException(MethodArgumentNotValidException exception) {
-        ProblemDetail problemDetail = ProblemDetail.forStatusAndDetail(
-                HttpStatus.BAD_REQUEST,
-                "Ошибка валидации запроса"
-        );
+    @Override
+    protected ResponseEntity<Object> handleMethodArgumentNotValid(MethodArgumentNotValidException exception,
+                                                                   HttpHeaders headers,
+                                                                   HttpStatusCode status,
+                                                                   WebRequest request) {
+        ProblemDetail problemDetail = exception.getBody();
+        problemDetail.setDetail("Ошибка валидации запроса");
         problemDetail.setProperty("code", ErrorCode.VALIDATION_FAILED.name());
 
         List<Map<String, String>> errors = exception.getBindingResult().getFieldErrors().stream()
                 .map(fieldError -> Map.of(
                         "field", fieldError.getField(),
-                        "message", fieldError.getDefaultMessage() != null
-                                ? fieldError.getDefaultMessage()
-                                : "Некорректное значение"
-                )).toList();
-
+                        "message", Objects.requireNonNullElse(fieldError.getDefaultMessage(), "Некорректное значение")))
+                .toList();
         problemDetail.setProperty("errors", errors);
 
-        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(problemDetail);
+        return handleExceptionInternal(exception, problemDetail, headers, status, request);
+    }
+
+    @Override
+    protected ResponseEntity<Object> handleExceptionInternal(Exception exception,
+                                                          Object body,
+                                                          HttpHeaders headers,
+                                                          HttpStatusCode statusCode,
+                                                          WebRequest request) {
+        ResponseEntity<Object> response = super.handleExceptionInternal(exception, body, headers, statusCode, request);
+
+        if (response != null
+                && response.getBody() instanceof ProblemDetail problemDetail
+                && statusCode.value() == HttpStatus.BAD_REQUEST.value()) {
+            Map<String, Object> properties = problemDetail.getProperties();
+            if (properties == null || !properties.containsKey("code")) {
+                problemDetail.setProperty("code", ErrorCode.VALIDATION_FAILED.name());
+            }
+        }
+        return response;
     }
 
     @ExceptionHandler(Exception.class)

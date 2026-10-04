@@ -3,28 +3,25 @@ server:
 
 spring:
   datasource:
-    url: jdbc:postgresql://${DB_HOST:localhost}:5432/${POSTGRES_DB:storage}
-    username: ${POSTGRES_USER:storage}
+    url: jdbc:postgresql://localhost:5432/storage
+    username: storage
     password: ${POSTGRES_PASSWORD:postgres}
-    driver-class-name: org.postgresql.Driver
-
-springdoc:
-  api-docs:
-    path: /v3/api-docs
-    enabled: true
-  swagger-ui:
-    path: /swagger-ui.html
-    try-it-out-enabled: true
-
   jpa:
     hibernate:
       ddl-auto: validate
     open-in-view: false
-
   flyway:
     enabled: true
 
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    try-it-out-enabled: true
+
 storage:
   jwt:
-    secret: ${JWT_SECRET:c3VwZXItc2VjcmV0LWtleS1mb3ItbG9jYWwtZGV2ZWxvcG1lbnQtb25seS1kby1ub3QtdXNl}
-  default-quota-bytes: ${STORAGE_DEFAULT_QUOTA_BYTES:5368709120}
+    # Только для локальной разработки. В Docker перекрывается STORAGE_JWT_SECRET.
+    secret: c3VwZXItc2VjcmV0LWtleS1mb3ItbG9jYWwtZGV2ZWxvcG1lbnQtb25seS1kby1ub3QtdXNl
+  default-quota-bytes: 5368709120

@@ -13,6 +13,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 import tools.jackson.databind.ObjectMapper;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -44,102 +45,133 @@ public class AuthIntegrationTest extends BaseIntegrationTest {
 
     @Test
     void shouldRegisterSuccessfully() throws Exception {
-        RegisterRequest request = new RegisterRequest("new@test.com", "password123", "New User");
+        TokenPair tokens = register("new@test.com", "password123", "New User");
 
-        mockMvc.perform(post(ApiPaths.V1 + "/auth/register")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(request)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.accessToken").isNotEmpty())
-                .andExpect(jsonPath("$.refreshToken").isNotEmpty());
+        assertFalse(tokens.accessToken().isBlank());
+        assertFalse(tokens.refreshToken().isBlank());
     }
 
     @Test
     void shouldRejectDuplicateEmail() throws Exception {
-        RegisterRequest request = new RegisterRequest("duplicate@test.com", "password123", "User");
+        register("duplicate@test.com", "password123", "User");
 
-        mockMvc.perform(post(ApiPaths.V1 + "/auth/register")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(request)))
-                .andExpect(status().isOk());
-
-        mockMvc.perform(post(ApiPaths.V1 + "/auth/register")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(request)))
+        postJson("/auth/register", new RegisterRequest("Duplicate@Test.com", "password123", "User"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("USER_EMAIL_TAKEN"));
     }
 
     @Test
-    void shouldRejectInvalidPassword() throws Exception {
-        RegisterRequest regReq = new RegisterRequest("login@test.com", "password123", "User");
+    void shouldRejectRegistrationWithoutPassword() throws Exception {
         mockMvc.perform(post(ApiPaths.V1 + "/auth/register")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(regReq)));
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"nopass@test.com\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.errors[0].field").value("password"));
+    }
 
-        LoginRequest loginReq = new LoginRequest("login@test.com", "wrongpassword");
-
+    @Test
+    void shouldRejectMalformedJson() throws Exception {
         mockMvc.perform(post(ApiPaths.V1 + "/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(loginReq)))
+                        .content("{\"email\":"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
+    @Test
+    void shouldLoginAndGetProfile() throws Exception {
+        register("me@test.com", "password123", "Me");
+
+        String body = postJson("/auth/login", new LoginRequest("ME@test.com ", "password123"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        TokenPair tokens = objectMapper.readValue(body, TokenPair.class);
+
+        mockMvc.perform(get(ApiPaths.V1 + "/me")
+                        .header("Authorization", "Bearer " + tokens.accessToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value("me@test.com"))
+                .andExpect(jsonPath("$.displayName").value("Me"))
+                .andExpect(jsonPath("$.usedBytes").value(0));
+    }
+
+    @Test
+    void shouldRejectInvalidPassword() throws Exception {
+        register("login@test.com", "password123", "User");
+
+        postJson("/auth/login", new LoginRequest("login@test.com", "wrongpassword"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("AUTH_INVALID_CREDENTIALS"));
-
     }
 
     @Test
     void shouldReturn401ForMeWithoutToken() throws Exception {
         mockMvc.perform(get(ApiPaths.V1 + "/me"))
-                .andExpect(status().isUnauthorized());
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("AUTH_TOKEN_INVALID"));
+    }
+
+    @Test
+    void shouldReturnCodeForInvalidToken() throws Exception {
+        mockMvc.perform(get(ApiPaths.V1 + "/me").header("Authorization", "Bearer garbage"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("AUTH_TOKEN_INVALID"));
     }
 
     @Test
     void shouldRotateRefreshTokenSuccessfully() throws Exception {
-        RegisterRequest regReq = new RegisterRequest("rotate@test.com", "password123", "User");
-        String responseBody = mockMvc.perform(post(ApiPaths.V1 + "/auth/register")
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .content(objectMapper.writeValueAsString(regReq)))
-                .andReturn().getResponse().getContentAsString();
+        TokenPair initialTokens = register("rotate@test.com", "password123", "User");
 
-        TokenPair initialTokens = objectMapper.readValue(responseBody, TokenPair.class);
-
-        RefreshRequest refreshReq = new RefreshRequest(initialTokens.refreshToken());
-
-        String refreshResponseBody = mockMvc.perform(post(ApiPaths.V1 + "/auth/refresh")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(refreshReq)))
+        String body = postJson("/auth/refresh", new RefreshRequest(initialTokens.refreshToken()))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
 
-        TokenPair newTokens = objectMapper.readValue(refreshResponseBody, TokenPair.class);
+        TokenPair newTokens = objectMapper.readValue(body, TokenPair.class);
 
         assertNotEquals(initialTokens.refreshToken(), newTokens.refreshToken());
     }
 
     @Test
     void shouldRevokeAllTokensOnRefreshReuse() throws Exception {
-        RegisterRequest regReq = new RegisterRequest("hacker@test.com", "password123", "User");
-        String responseBody = mockMvc.perform(post(ApiPaths.V1 + "/auth/register")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(regReq)))
-                .andReturn().getResponse().getContentAsString();
+        TokenPair initialTokens = register("hacker@test.com", "password123", "User");
+        RefreshRequest refreshRequest = new RefreshRequest(initialTokens.refreshToken());
 
-        TokenPair initialTokens = objectMapper.readValue(responseBody, TokenPair.class);
-
-        RefreshRequest refreshReq = new RefreshRequest(initialTokens.refreshToken());
-        mockMvc.perform(post(ApiPaths.V1 + "/auth/refresh")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(refreshReq)))
+        postJson("/auth/refresh", refreshRequest)
                 .andExpect(status().isOk());
 
-        mockMvc.perform(post(ApiPaths.V1 + "/auth/refresh")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(refreshReq)))
+        postJson("/auth/refresh", refreshRequest)
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("AUTH_TOKEN_INVALID"));
 
         boolean allRevoked = refreshTokenRepository.findAll().stream()
                 .allMatch(token -> token.getRevokedAt() != null);
         assertTrue(allRevoked, "Все токены должны быть заблокированы");
+    }
+
+    @Test
+    void shouldRejectRefreshAfterLogout() throws Exception {
+        TokenPair tokens = register("logout@test.com", "password123", "User");
+        RefreshRequest refreshRequest = new RefreshRequest(tokens.refreshToken());
+
+        postJson("/auth/logout", refreshRequest)
+                .andExpect(status().isNoContent());
+
+        postJson("/auth/refresh", refreshRequest)
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("AUTH_TOKEN_INVALID"));
+    }
+
+    private TokenPair register(String email, String password, String displayName) throws Exception {
+        String body = postJson("/auth/register", new RegisterRequest(email, password, displayName))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        return objectMapper.readValue(body, TokenPair.class);
+    }
+
+    private ResultActions postJson(String path, Object request) throws Exception {
+        return mockMvc.perform(post(ApiPaths.V1 + path)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(request)));
     }
 }

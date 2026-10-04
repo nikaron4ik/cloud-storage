@@ -16,23 +16,14 @@ import java.util.UUID;
 @RequestMapping(ApiPaths.V1 + "/me")
 public class MeController {
 
-    private final UserRepository userRepository;
+    private final UserService userService;
 
-    public MeController(UserRepository userRepository) {
-        this.userRepository = userRepository;
+    public MeController(UserService userService) {
+        this.userService = userService;
     }
 
     @GetMapping
     public UserDto getMe(@Parameter(hidden = true) @CurrentUser UUID userId) {
-        User user = userRepository.findById(userId)
-                .orElseThrow(() -> new UnauthorizedException(ErrorCode.AUTH_TOKEN_INVALID));
-
-        return new UserDto(
-                user.getId(),
-                user.getEmail(),
-                user.getDisplayName(),
-                user.getQuotaBytes(),
-                user.getUsedBytes()
-        );
+        return userService.getProfile(userId);
     }
 }
