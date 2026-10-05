@@ -1,13 +1,11 @@
 package gsu.cloudstorage.client.api;
 
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import gsu.cloudstorage.api.ApiPaths;
 import gsu.cloudstorage.api.dto.*;
-import gsu.cloudstorage.client.session.ClientConfig;
 import gsu.cloudstorage.client.session.Session;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -21,165 +19,191 @@ import java.util.UUID;
 import java.util.function.LongConsumer;
 
 public class HttpStorageApi implements StorageApi {
-    private final HttpClient httpClient;
-    private final String baseUrl;
-    private final ObjectMapper objectMapper;
 
-    public HttpStorageApi() {
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(5))
-                .build();
-        this.baseUrl = ClientConfig.getServerUrl();
-        this.objectMapper = new ObjectMapper()
-                .registerModule(new JavaTimeModule())
-                .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
+
+    private final HttpClient httpClient = HttpClient.newBuilder()
+            .connectTimeout(CONNECT_TIMEOUT)
+            .build();
+
+    private final JsonMapper json = JsonMapper.builder()
+            .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+            .build();
+
+    private final String baseUrl;
+    private final Session session;
+    private final Runnable onSessionExpired;
+
+    /**
+     * @param serverUrl        адрес сервера, например http://localhost:8080
+     * @param session          откуда брать и куда класть токены
+     * @param onSessionExpired вызывается, если refresh не удался и нужно снова показать окно входа
+     */
+    public HttpStorageApi(String serverUrl, Session session, Runnable onSessionExpired) {
+        this.baseUrl = serverUrl.endsWith("/") ? serverUrl.substring(0, serverUrl.length() - 1) : serverUrl;
+        this.session = session;
+        this.onSessionExpired = onSessionExpired;
     }
+
+    // ---------- Аутентификация ----------
 
     @Override
     public TokenPair register(RegisterRequest request) throws ApiException, NetworkException {
-        return post(ApiPaths.V1 + "/auth/register", request, TokenPair.class, false);
+        return postJson("/auth/register", request, TokenPair.class, false);
     }
 
     @Override
     public TokenPair login(LoginRequest request) throws ApiException, NetworkException {
-        return post(ApiPaths.V1 + "/auth/login", request, TokenPair.class, false);
-    }
-
-    @Override
-    public UserDto getMe() throws ApiException, NetworkException {
-        return get(ApiPaths.V1 + "/me", UserDto.class, true);
-    }
-
-    private <T> T post(String path, Object body, Class<T> responseType, boolean authRequired)
-            throws ApiException, NetworkException {
-        try {
-            String jsonBody = objectMapper.writeValueAsString(body);
-            HttpRequest.Builder builder = HttpRequest.newBuilder()
-                    .uri(URI.create(baseUrl + path))
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(jsonBody));
-
-            if (authRequired) {
-                attachAuthHeader(builder);
-            }
-
-            HttpResponse<String> response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
-            return handleResponse(response, responseType);
-        } catch (IOException e) {
-            throw new NetworkException("Сервер недоступен", e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new NetworkException("Запрос был прерван", e);
-        }
-    }
-
-    private <T> T get(String path, Class<T> responseType, boolean authRequired)
-            throws ApiException, NetworkException {
-        try {
-            HttpRequest.Builder builder = HttpRequest.newBuilder()
-                    .uri(URI.create(baseUrl + path))
-                    .GET();
-
-            if (authRequired) {
-                attachAuthHeader(builder);
-            }
-
-            HttpResponse<String> response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
-            return handleResponse(response, responseType);
-        } catch (IOException e) {
-            throw new NetworkException("Сервер недоступен", e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new NetworkException("Запрос был прерван", e);
-        }
-    }
-
-    private void attachAuthHeader(HttpRequest.Builder builder) throws ApiException {
-        TokenPair tokens = Session.getInstance().getTokenPair();
-        if (tokens == null || tokens.accessToken() == null) {
-            throw new ApiException(ErrorCode.AUTH_TOKEN_INVALID, "Требуется авторизация");
-        }
-        builder.header("Authorization", "Bearer " + tokens.accessToken());
-    }
-
-    private <T> T handleResponse(HttpResponse<String> response, Class<T> responseType)
-            throws ApiException, IOException {
-        int status = response.statusCode();
-        String body = response.body();
-
-        if (status >= 200 && status < 300) {
-            if (responseType == Void.class || body == null || body.isBlank()) {
-                return null;
-            }
-            return objectMapper.readValue(body, responseType);
-        }
-
-        // Парсинг ошибки от сервера
-        ErrorCode code = ErrorCode.INTERNAL_ERROR;
-        String message = "Ошибка сервера (" + status + ")";
-        try {
-            JsonNode root = objectMapper.readTree(body);
-            if (root.has("code")) {
-                code = ErrorCode.valueOf(root.get("code").asText());
-            } else if (root.has("errorCode")) {
-                code = ErrorCode.valueOf(root.get("errorCode").asText());
-            }
-            if (root.has("message")) {
-                message = root.get("message").asText();
-            }
-        } catch (Exception ignored) {
-            // Если ответ не JSON, остаётся базовое сообщение
-        }
-        throw new ApiException(code, message);
+        return postJson("/auth/login", request, TokenPair.class, false);
     }
 
     @Override
     public TokenPair refresh(RefreshRequest request) throws ApiException, NetworkException {
-        throw new UnsupportedOperationException("Будет реализовано при подключении реального сервера");
+        return postJson("/auth/refresh", request, TokenPair.class, false);
     }
 
     @Override
     public void logout(RefreshRequest request) throws ApiException, NetworkException {
-        throw new UnsupportedOperationException("Будет реализовано при подключении реального сервера");
+        postJson("/auth/logout", request, Void.class, false);
     }
 
     @Override
-    public NodeDto getRoot() throws ApiException, NetworkException {
-        throw new UnsupportedOperationException("Будет реализовано при подключении реального сервера");
+    public UserDto getMe() throws ApiException, NetworkException {
+        return send(request("/me").GET(), UserDto.class, true);
     }
 
     @Override
-    public NodeWithPathDto getNode(UUID id) throws ApiException, NetworkException {
-        throw new UnsupportedOperationException("Будет реализовано при подключении реального сервера");
+    public NodeDto getRoot() { throw new UnsupportedOperationException("T-13"); }
+
+    @Override
+    public NodeWithPathDto getNode(UUID id) { throw new UnsupportedOperationException("T-13"); }
+
+    @Override
+    public PageDto<NodeDto> getChildren(UUID id, int page, int size) { throw new UnsupportedOperationException("T-13"); }
+
+    @Override
+    public NodeDto createFolder(CreateFolderRequest request) { throw new UnsupportedOperationException("T-14"); }
+
+    @Override
+    public NodeDto updateNode(UUID id, UpdateNodeRequest request) { throw new UnsupportedOperationException("T-14"); }
+
+    @Override
+    public void deleteNode(UUID id) { throw new UnsupportedOperationException("T-14"); }
+
+    @Override
+    public NodeDto uploadFile(UUID folderId, String name, Path file, LongConsumer progressListener) {
+        throw new UnsupportedOperationException("T-15");
     }
 
     @Override
-    public PageDto<NodeDto> getChildren(UUID id, int page, int size) throws ApiException, NetworkException {
-        throw new UnsupportedOperationException("Будет реализовано при подключении реального сервера");
+    public InputStream downloadFile(UUID id) { throw new UnsupportedOperationException("T-15"); }
+
+    private HttpRequest.Builder request(String path) {
+        return HttpRequest.newBuilder(URI.create(baseUrl + ApiPaths.V1 + path))
+                .timeout(REQUEST_TIMEOUT)
+                .header("Accept", "application/json");
     }
 
-    @Override
-    public NodeDto createFolder(CreateFolderRequest request) throws ApiException, NetworkException {
-        throw new UnsupportedOperationException("Будет реализовано при подключении реального сервера");
+    private <T> T postJson(String path, Object body, Class<T> responseType, boolean authRequired)
+            throws ApiException, NetworkException {
+        HttpRequest.Builder builder = request(path)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)));
+        return send(builder, responseType, authRequired);
     }
 
-    @Override
-    public NodeDto updateNode(UUID id, UpdateNodeRequest request) throws ApiException, NetworkException {
-        throw new UnsupportedOperationException("Будет реализовано при подключении реального сервера");
+    private <T> T send(HttpRequest.Builder builder, Class<T> responseType, boolean authRequired)
+            throws ApiException, NetworkException {
+        try {
+            String usedAccessToken = authRequired ? attachAccessToken(builder) : null;
+            HttpResponse<String> response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+
+            if (authRequired && response.statusCode() == 401
+                    && toApiException(response).getErrorCode() == ErrorCode.AUTH_TOKEN_EXPIRED) {
+                if (!refreshAfterExpired(usedAccessToken)) {
+                    throw new ApiException(ErrorCode.AUTH_TOKEN_EXPIRED, "Сессия истекла");
+                }
+                attachAccessToken(builder);
+                response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+            }
+
+            return handleResponse(response, responseType);
+        } catch (IOException e) {
+            throw new NetworkException("Сервер недоступен", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new NetworkException("Запрос прерван", e);
+        }
     }
 
-    @Override
-    public void deleteNode(UUID id) throws ApiException, NetworkException {
-        throw new UnsupportedOperationException("Будет реализовано при подключении реального сервера");
+    private String attachAccessToken(HttpRequest.Builder builder) throws ApiException {
+        TokenPair tokens = session.getTokens();
+        if (tokens == null) {
+            throw new ApiException(ErrorCode.AUTH_TOKEN_INVALID, "Требуется вход");
+        }
+        builder.setHeader("Authorization", "Bearer " + tokens.accessToken());
+        return tokens.accessToken();
     }
 
-    @Override
-    public NodeDto uploadFile(UUID folderId, String name, Path file, LongConsumer progressListener) throws ApiException, NetworkException {
-        throw new UnsupportedOperationException("Будет реализовано при подключении реального сервера");
+    private synchronized boolean refreshAfterExpired(String expiredAccessToken) throws NetworkException {
+        TokenPair current = session.getTokens();
+        if (current == null) {
+            return false;
+        }
+        if (!current.accessToken().equals(expiredAccessToken)) {
+            return true;
+        }
+
+        try {
+            session.setTokens(refresh(new RefreshRequest(current.refreshToken())));
+            return true;
+        } catch (ApiException e) {
+            session.clear();
+            onSessionExpired.run();
+            return false;
+        }
     }
 
-    @Override
-    public InputStream downloadFile(UUID id) throws ApiException, NetworkException {
-        throw new UnsupportedOperationException("Будет реализовано при подключении реального сервера");
+    private <T> T handleResponse(HttpResponse<String> response, Class<T> responseType) throws ApiException {
+        int status = response.statusCode();
+
+        if (status >= 200 && status < 300) {
+            String body = response.body();
+            if (responseType == Void.class || body == null || body.isBlank()) {
+                return null;
+            }
+            try {
+                return json.readValue(body, responseType);
+            } catch (JacksonException e) {
+                throw new ApiException(ErrorCode.INTERNAL_ERROR, "Некорректный ответ сервера");
+            }
+        }
+
+        throw toApiException(response);
+    }
+
+    record ProblemBody(String code, String detail) { }
+
+    private ApiException toApiException(HttpResponse<String> response) {
+        int status = response.statusCode();
+        ErrorCode code = switch (status) {
+            case 400 -> ErrorCode.VALIDATION_FAILED;
+            case 401 -> ErrorCode.AUTH_TOKEN_INVALID;
+            default -> ErrorCode.INTERNAL_ERROR;
+        };
+        String detail = "Ошибка сервера (" + status + ")";
+
+        try {
+            ProblemBody body = json.readValue(response.body(), ProblemBody.class);
+            if (body.code() != null) {
+                code = ErrorCode.valueOf(body.code());
+            }
+            if (body.detail() != null) {
+                detail = body.detail();
+            }
+        } catch (RuntimeException ignored) {
+        }
+        return new ApiException(code, detail);
     }
 }

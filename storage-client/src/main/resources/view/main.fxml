@@ -19,8 +19,8 @@
         <HBox spacing="10.0" alignment="CENTER_LEFT">
             <Region prefHeight="36.0" prefWidth="36.0" style="-fx-background-color: #8fa1b3; -fx-background-radius: 18;"/>
             <VBox alignment="CENTER_LEFT">
-                <Label text="User" textFill="WHITE" style="-fx-font-weight: bold; -fx-font-size: 14px;"/>
-                <Label text="user@clouddrive.ru" textFill="#a0aabf" style="-fx-font-size: 11px;"/>
+                <Label fx:id="userNameLabel" textFill="WHITE" style="-fx-font-weight: bold; -fx-font-size: 14px;"/>
+                <Label fx:id="userEmailLabel" textFill="#a0aabf" style="-fx-font-size: 11px;"/>
             </VBox>
         </HBox>
 
@@ -29,10 +29,9 @@
 
         <VBox spacing="8.0" style="-fx-padding: 10 0 0 0;" VBox.vgrow="NEVER">
             <Label text="Использовано" textFill="#a0aabf" style="-fx-font-size: 12px;"/>
-            <Label text="2.5 ГБ из 15 ГБ (16%)" textFill="WHITE" style="-fx-font-size: 12px;"/>
+            <Label fx:id="quotaLabel" textFill="WHITE" style="-fx-font-size: 12px;"/>
 
             <ProgressBar fx:id="quotaProgressBar"
-                         progress="0.16"
                          maxWidth="Infinity"
                          minHeight="16.0"
                          prefHeight="16.0"

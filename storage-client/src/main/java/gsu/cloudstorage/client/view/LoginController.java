@@ -1,12 +1,14 @@
 package gsu.cloudstorage.client.view;
 
-import gsu.cloudstorage.client.api.FakeStorageApi;
-import gsu.cloudstorage.client.api.HttpStorageApi;
-import gsu.cloudstorage.client.app.SceneRouter;
+import gsu.cloudstorage.client.app.AppContext;
 import gsu.cloudstorage.client.viewmodel.LoginViewModel;
 import javafx.event.ActionEvent;
 import javafx.fxml.FXML;
-import javafx.scene.control.*;
+import javafx.scene.control.Button;
+import javafx.scene.control.Label;
+import javafx.scene.control.PasswordField;
+import javafx.scene.control.ProgressIndicator;
+import javafx.scene.control.TextField;
 
 public class LoginController {
 
@@ -16,30 +18,30 @@ public class LoginController {
     @FXML private Button loginButton;
     @FXML private ProgressIndicator busyIndicator;
 
-    private LoginViewModel viewModel;
+    private final AppContext context;
+    private final LoginViewModel viewModel;
+
+    public LoginController(AppContext context) {
+        this.context = context;
+        this.viewModel = new LoginViewModel(context.api(), context.session(), context.background(), context.ui());
+    }
 
     @FXML
     public void initialize() {
-        viewModel = new LoginViewModel(new HttpStorageApi());
-
         emailField.textProperty().bindBidirectional(viewModel.emailProperty());
         passwordField.textProperty().bindBidirectional(viewModel.passwordProperty());
         errorLabel.textProperty().bind(viewModel.errorMessageProperty());
-
-        loginButton.disableProperty().bind(viewModel.isLoadingProperty());
-
-        busyIndicator.visibleProperty().bind(viewModel.isLoadingProperty());
+        loginButton.disableProperty().bind(viewModel.loadingProperty());
+        busyIndicator.visibleProperty().bind(viewModel.loadingProperty());
     }
 
     @FXML
-    public void onLoginClick(ActionEvent actionEvent) {
-        viewModel.login(() -> {
-            SceneRouter.getInstance().showMain();
-        });
+    public void onLoginClick(ActionEvent event) {
+        viewModel.login(context.router()::showMain);
     }
 
     @FXML
-    public void onRegisterClick(ActionEvent actionEvent) {
-        SceneRouter.getInstance().showRegister();
+    public void onRegisterClick(ActionEvent event) {
+        context.router().showRegister();
     }
 }

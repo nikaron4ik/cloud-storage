@@ -8,68 +8,83 @@ import gsu.cloudstorage.client.api.NetworkException;
 import gsu.cloudstorage.client.api.StorageApi;
 import gsu.cloudstorage.client.session.Session;
 import gsu.cloudstorage.client.util.ErrorMessages;
-
-import javafx.application.Platform;
 import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.SimpleBooleanProperty;
 import javafx.beans.property.SimpleStringProperty;
 import javafx.beans.property.StringProperty;
 
-import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 
+/**
+ * Состояние окна входа. Не зависит от javafx.scene и Platform:
+ * background — где выполнять сетевые вызовы, ui — как вернуть результат в UI.
+ * В приложении ui = Platform::runLater, в тестах ui = Runnable::run.
+ */
 public class LoginViewModel {
+
     private final StorageApi api;
+    private final Session session;
+    private final Executor background;
+    private final Executor ui;
 
     private final StringProperty email = new SimpleStringProperty("");
     private final StringProperty password = new SimpleStringProperty("");
     private final StringProperty errorMessage = new SimpleStringProperty("");
+    private final BooleanProperty loading = new SimpleBooleanProperty(false);
 
-    private final BooleanProperty isLoading = new SimpleBooleanProperty(false);
-
-    public LoginViewModel(StorageApi api) {
+    public LoginViewModel(StorageApi api, Session session, Executor background, Executor ui) {
         this.api = api;
+        this.session = session;
+        this.background = background;
+        this.ui = ui;
     }
 
     public void login(Runnable onSuccess) {
         errorMessage.set("");
 
-        String currentEmail = email.get();
-        String currentPassword = password.get();
+        String currentEmail = email.get() == null ? "" : email.get().trim();
+        String currentPassword = password.get() == null ? "" : password.get();
 
-        if (currentEmail == null || currentEmail.isBlank() ||
-            currentPassword == null || currentPassword.isBlank()) {
-            errorMessage.set("Пожалуйста, заполните все поля");
+        if (currentEmail.isEmpty() || currentPassword.isEmpty()) {
+            errorMessage.set("Введите email и пароль");
             return;
         }
 
-        isLoading.set(true);
+        loading.set(true);
 
-        CompletableFuture.runAsync(() -> {
+        background.execute(() -> {
             try {
-                LoginRequest request = new LoginRequest(currentEmail, currentPassword);
-                TokenPair tokens = api.login(request);
+                TokenPair tokens = api.login(new LoginRequest(currentEmail, currentPassword));
+                session.setTokens(tokens);
 
-                Session.getInstance().login(tokens, null);
                 UserDto user = api.getMe();
+                session.setUser(user);
 
-                Session.getInstance().login(tokens, user);
-
-                Platform.runLater(onSuccess);
+                ui.execute(() -> {
+                    loading.set(false);
+                    onSuccess.run();
+                });
             } catch (ApiException e) {
-                String friendlyMsg = ErrorMessages.toUserMessage(e.getErrorCode());
-                Platform.runLater(() -> errorMessage.set(friendlyMsg));
+                fail(ErrorMessages.toUserMessage(e.getErrorCode()));
             } catch (NetworkException e) {
-                Platform.runLater(() -> errorMessage.set(e.getMessage()));
-            } catch (Exception e) {
-                Platform.runLater(() -> errorMessage.set("Внутренняя ошибка: " + e.getMessage()));
-            } finally {
-                Platform.runLater(() -> isLoading.set(false));
+                fail(e.getMessage());
+            } catch (RuntimeException e) {
+                fail("Непредвиденная ошибка: " + e.getMessage());
             }
+        });
+    }
+
+    /** Любая ошибка — сессия сбрасывается целиком, чтобы не остаться «наполовину вошедшим». */
+    private void fail(String message) {
+        session.clear();
+        ui.execute(() -> {
+            loading.set(false);
+            errorMessage.set(message);
         });
     }
 
     public StringProperty emailProperty() { return email; }
     public StringProperty passwordProperty() { return password; }
     public StringProperty errorMessageProperty() { return errorMessage; }
-    public BooleanProperty isLoadingProperty() { return isLoading; }
+    public BooleanProperty loadingProperty() { return loading; }
 }

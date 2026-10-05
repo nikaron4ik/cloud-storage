@@ -4,54 +4,57 @@ import javafx.fxml.FXMLLoader;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.stage.Stage;
+
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URL;
 
 public class SceneRouter {
-    private static SceneRouter instance;
+
     private final Stage stage;
+    private final AppContext context;
 
-    public SceneRouter(Stage stage) {
+    SceneRouter(Stage stage, AppContext context) {
         this.stage = stage;
-        instance = this;
-        this.stage.setTitle("CloudDrive"); // Название из твоего макета
-        this.stage.setWidth(900);
-        this.stage.setHeight(600);
+        this.context = context;
+        stage.setTitle("CloudDrive");
+        stage.setWidth(900);
+        stage.setHeight(600);
     }
 
-    public static SceneRouter getInstance() {
-        return instance;
-    }
-
-    public void showLogin() {
-        loadScene("/view/login.fxml");
-    }
-
-    public void showMain() {
-        loadScene("/view/main.fxml");
-    }
-
-    public void showRegister() {
-        loadScene("/view/register.fxml");
-    }
+    public void showLogin()    { loadScene("/view/login.fxml"); }
+    public void showRegister() { loadScene("/view/register.fxml"); }
+    public void showMain()     { loadScene("/view/main.fxml"); }
 
     private void loadScene(String fxmlPath) {
+        URL resource = getClass().getResource(fxmlPath);
+        if (resource == null) {
+            throw new IllegalStateException("FXML не найден: " + fxmlPath);
+        }
+
+        FXMLLoader loader = new FXMLLoader(resource);
+        loader.setControllerFactory(this::createController);
+
         try {
-            URL resource = getClass().getResource(fxmlPath);
-            if (resource == null) {
-                throw new IOException("Файл не найден: " + fxmlPath);
-            }
-            FXMLLoader loader = new FXMLLoader(resource);
-
-            // Заметка на будущее: передаём AppContext в контроллеры
-
             Parent root = loader.load();
-            Scene scene = new Scene(root);
-            stage.setScene(scene);
+            stage.setScene(new Scene(root));
             stage.show();
         } catch (IOException e) {
-            e.printStackTrace();
-            throw new RuntimeException("Не удалось загрузить интерфейс", e);
+            throw new UncheckedIOException("Не удалось загрузить " + fxmlPath, e);
+        }
+    }
+
+    private Object createController(Class<?> type) {
+        try {
+            return type.getConstructor(AppContext.class).newInstance(context);
+        } catch (NoSuchMethodException e) {
+            try {
+                return type.getConstructor().newInstance();
+            } catch (ReflectiveOperationException ex) {
+                throw new IllegalStateException("Не удалось создать контроллер " + type.getName(), ex);
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Не удалось создать контроллер " + type.getName(), e);
         }
     }
 }

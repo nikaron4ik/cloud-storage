@@ -4,10 +4,20 @@ import javafx.application.Application;
 import javafx.stage.Stage;
 
 public class Main extends Application {
+
+    private AppContext context;
+
     @Override
-    public void start(Stage primaryStage) throws Exception {
-        SceneRouter router = new SceneRouter(primaryStage);
-        router.showLogin();
+    public void start(Stage primaryStage) {
+        context = new AppContext(primaryStage);
+        context.router().showLogin();
+    }
+
+    @Override
+    public void stop() {
+        if (context != null) {
+            context.shutdown();
+        }
     }
 
     public static void main(String[] args) {

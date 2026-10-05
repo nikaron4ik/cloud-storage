@@ -4,38 +4,20 @@ import gsu.cloudstorage.api.dto.TokenPair;
 import gsu.cloudstorage.api.dto.UserDto;
 
 public class Session {
-    private static Session instance;
-    private TokenPair tokenPair;
-    private UserDto user;
 
-    private Session() {}
+    private volatile TokenPair tokens;
+    private volatile UserDto user;
 
-    public static Session getInstance() {
-        if (instance == null) {
-            instance = new Session();
-        }
-        return instance;
-    }
+    public TokenPair getTokens() { return tokens; }
+    public void setTokens(TokenPair tokens) { this.tokens = tokens; }
 
-    public void login(TokenPair tokenPair, UserDto user) {
-        this.tokenPair = tokenPair;
-        this.user = user;
-    }
+    public UserDto getUser() { return user; }
+    public void setUser(UserDto user) { this.user = user; }
 
-    public void logout() {
-        this.tokenPair = null;
-        this.user = null;
-    }
+    public boolean isLoggedIn() { return tokens != null; }
 
-    public boolean isLoggedIn() {
-        return tokenPair != null;
-    }
-
-    public TokenPair getTokenPair() {
-        return tokenPair;
-    }
-
-    public UserDto getUser() {
-        return user;
+    public void clear() {
+        tokens = null;
+        user = null;
     }
 }

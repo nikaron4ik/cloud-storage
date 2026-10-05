@@ -1,6 +1,6 @@
 package gsu.cloudstorage.client.api;
 
-import gsu.cloudstorage.api.dto.ErrorCode; // Проверь правильность пути к DTO твоего напарника
+import gsu.cloudstorage.api.dto.ErrorCode;
 
 public class ApiException extends Exception {
     private final ErrorCode errorCode;

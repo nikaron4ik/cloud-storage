@@ -4,58 +4,73 @@ import gsu.cloudstorage.api.dto.RegisterRequest;
 import gsu.cloudstorage.client.api.ApiException;
 import gsu.cloudstorage.client.api.NetworkException;
 import gsu.cloudstorage.client.api.StorageApi;
-import javafx.application.Platform;
+import gsu.cloudstorage.client.util.ErrorMessages;
 import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.SimpleBooleanProperty;
 import javafx.beans.property.SimpleStringProperty;
 import javafx.beans.property.StringProperty;
 
-import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 
 public class RegisterViewModel {
+
+    private static final int MIN_PASSWORD_LENGTH = 8;
+
     private final StorageApi api;
+    private final Executor background;
+    private final Executor ui;
 
     private final StringProperty name = new SimpleStringProperty("");
     private final StringProperty email = new SimpleStringProperty("");
     private final StringProperty password = new SimpleStringProperty("");
     private final StringProperty errorMessage = new SimpleStringProperty("");
-    private final BooleanProperty isLoading = new SimpleBooleanProperty(false);
+    private final BooleanProperty loading = new SimpleBooleanProperty(false);
 
-    public RegisterViewModel(StorageApi api) {
+    public RegisterViewModel(StorageApi api, Executor background, Executor ui) {
         this.api = api;
+        this.background = background;
+        this.ui = ui;
     }
 
     public void register(Runnable onSuccess) {
         errorMessage.set("");
 
-        String currentName = name.get();
-        String currentEmail = email.get();
-        String currentPassword = password.get();
+        String currentName = name.get() == null ? "" : name.get().trim();
+        String currentEmail = email.get() == null ? "" : email.get().trim();
+        String currentPassword = password.get() == null ? "" : password.get();
 
-        if (currentName == null || currentName.isBlank() ||
-            currentEmail == null || currentEmail.isBlank() ||
-            currentPassword == null || currentPassword.isBlank()) {
-            errorMessage.set("Пожалуйста, заполните все поля");
+        if (currentName.isEmpty() || currentEmail.isEmpty() || currentPassword.isEmpty()) {
+            errorMessage.set("Заполните все поля");
+            return;
+        }
+        if (currentPassword.length() < MIN_PASSWORD_LENGTH) {
+            errorMessage.set("Пароль должен быть не короче " + MIN_PASSWORD_LENGTH + " символов");
             return;
         }
 
-        isLoading.set(true);
+        loading.set(true);
 
-        CompletableFuture.runAsync(() -> {
-           try {
-               RegisterRequest request = new RegisterRequest(currentEmail, currentPassword, currentName);
+        background.execute(() -> {
+            try {
+                api.register(new RegisterRequest(currentEmail, currentPassword, currentName));
+                ui.execute(() -> {
+                    loading.set(false);
+                    onSuccess.run();
+                });
+            } catch (ApiException e) {
+                fail(ErrorMessages.toUserMessage(e.getErrorCode()));
+            } catch (NetworkException e) {
+                fail(e.getMessage());
+            } catch (RuntimeException e) {
+                fail("Непредвиденная ошибка: " + e.getMessage());
+            }
+        });
+    }
 
-               api.register(request);
-               Platform.runLater(onSuccess);
-           } catch (ApiException e) {
-               Platform.runLater(() -> errorMessage.set(e.getMessage()));
-           } catch (NetworkException e) {
-               Platform.runLater(() -> errorMessage.set("Ошибка сети: " + e.getMessage()));
-           } catch (Exception e) {
-               Platform.runLater(() -> errorMessage.set("Внутренняя ошибка: " + e.getMessage()));
-           } finally {
-               Platform.runLater(() -> isLoading.set(false));
-           }
+    private void fail(String message) {
+        ui.execute(() -> {
+            loading.set(false);
+            errorMessage.set(message);
         });
     }
 
@@ -63,5 +78,5 @@ public class RegisterViewModel {
     public StringProperty emailProperty() { return email; }
     public StringProperty passwordProperty() { return password; }
     public StringProperty errorMessageProperty() { return errorMessage; }
-    public BooleanProperty isLoadingProperty() { return isLoading; }
+    public BooleanProperty loadingProperty() { return loading; }
 }
