@@ -34,4 +34,17 @@ class LoginViewModelTest {
         assertThat(viewModel.errorMessageProperty().get()).isNotEmpty();
         assertThat(session.isLoggedIn()).isFalse();
     }
+
+    @Test
+    void invalidEmailShowsErrorWithoutCallingApi() {
+        Session session = new Session();
+        LoginViewModel viewModel = new LoginViewModel(new FakeStorageApi(), session, Runnable::run, Runnable::run);
+
+        viewModel.emailProperty().set("not-an-email");
+        viewModel.passwordProperty().set("password123");
+        viewModel.login(() -> { throw new AssertionError("не должно вызываться"); });
+
+        assertThat(viewModel.errorMessageProperty().get()).isEqualTo("Введите корректный email!");
+        assertThat(session.isLoggedIn()).isFalse();
+    }
 }

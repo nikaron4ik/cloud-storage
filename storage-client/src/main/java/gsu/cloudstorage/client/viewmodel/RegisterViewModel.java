@@ -5,6 +5,7 @@ import gsu.cloudstorage.client.api.ApiException;
 import gsu.cloudstorage.client.api.NetworkException;
 import gsu.cloudstorage.client.api.StorageApi;
 import gsu.cloudstorage.client.util.ErrorMessages;
+import gsu.cloudstorage.client.util.InputValidator;
 import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.SimpleBooleanProperty;
 import javafx.beans.property.SimpleStringProperty;
@@ -43,8 +44,16 @@ public class RegisterViewModel {
             errorMessage.set("Заполните все поля");
             return;
         }
+        if (!gsu.cloudstorage.client.util.InputValidator.isValidEmail(currentEmail)) {
+            errorMessage.set("Введите корректный email");
+            return;
+        }
         if (currentPassword.length() < MIN_PASSWORD_LENGTH) {
             errorMessage.set("Пароль должен быть не короче " + MIN_PASSWORD_LENGTH + " символов");
+            return;
+        }
+        if (currentPassword.length() > InputValidator.MAX_PASSWORD_LENGTH) {
+            errorMessage.set("Пароль не должен превышать " + gsu.cloudstorage.client.util.InputValidator.MAX_PASSWORD_LENGTH + " символов");
             return;
         }
 

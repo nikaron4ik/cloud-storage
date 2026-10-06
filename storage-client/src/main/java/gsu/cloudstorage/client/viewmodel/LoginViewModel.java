@@ -49,6 +49,10 @@ public class LoginViewModel {
             errorMessage.set("Введите email и пароль");
             return;
         }
+        if (! gsu.cloudstorage.client.util.InputValidator.isValidEmail(currentEmail)) {
+            errorMessage.set("Введите корректный email!");
+            return;
+        }
 
         loading.set(true);
 
