@@ -1,55 +1,264 @@
 package gsu.cloudstorage.client.api;
 
 import gsu.cloudstorage.api.dto.*;
+import gsu.cloudstorage.client.util.NodeNameRules;
 
-import java.io.ByteArrayInputStream;
 import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Collections;
+import java.util.Comparator;
+import java.util.Deque;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.LongConsumer;
 
 /**
  * Заглушка сервера для разработки UI без бэкенда (-Dcloud.fake=true).
- * Хранит виртуальную файловую систему в памяти для тестирования навигации (T-13).
+ * Повторяет правила сервера из ARCHITECTURE.md (разделы 5.3 и 5.6), чтобы UI
+ * на фейке и на настоящем сервере вёл себя одинаково.
  */
 public class FakeStorageApi implements StorageApi {
 
     private static final long DELAY_MS = 300;
 
-    private final UUID rootId = UUID.randomUUID();
-    private final Map<UUID, NodeDto> nodes = new ConcurrentHashMap<>();
-    private final Map<UUID, List<NodeDto>> children = new ConcurrentHashMap<>();
+    private static final Comparator<NodeDto> SERVER_ORDER =
+            Comparator.comparing((NodeDto n) -> n.type() != NodeType.FOLDER)
+                    .thenComparing(n -> n.name().toLowerCase(Locale.ROOT));
+
+    private final Object lock = new Object();
+    private final Map<UUID, NodeDto> nodes = new HashMap<>();
+    private final UUID rootId;
 
     public FakeStorageApi() {
-        // Инициализация in-memory дерева
-        NodeDto root = new NodeDto(rootId, null, "root", NodeType.FOLDER, 0L, null, Instant.now(), Instant.now());
+        NodeDto root = newFolder(null, "root");
+        rootId = root.id();
         nodes.put(rootId, root);
-        children.put(rootId, new ArrayList<>());
 
-        UUID docsId = UUID.randomUUID();
-        NodeDto docs = new NodeDto(docsId, rootId, "Документы", NodeType.FOLDER, 0L, null, Instant.now(), Instant.now());
-        nodes.put(docsId, docs);
-        children.get(rootId).add(docs);
-        children.put(docsId, new ArrayList<>());
+        NodeDto docs = newFolder(rootId, "Документы");
+        nodes.put(docs.id(), docs);
 
-        UUID srcId = UUID.randomUUID();
-        NodeDto src = new NodeDto(srcId, rootId, "Исходники", NodeType.FOLDER, 0L, null, Instant.now(), Instant.now());
-        nodes.put(srcId, src);
-        children.get(rootId).add(src);
-        children.put(srcId, new ArrayList<>());
+        NodeDto src = newFolder(rootId, "Исходники");
+        nodes.put(src.id(), src);
 
-        UUID fileId = UUID.randomUUID();
-        NodeDto file = new NodeDto(fileId, docsId, "Курсовая_проект.docx", NodeType.FILE, 2500000L,
-                "application/vnd.openxmlformats-officedocument.wordprocessingml.document", Instant.now(), Instant.now());
-        nodes.put(fileId, file);
-        children.get(docsId).add(file);
+        Instant now = Instant.now();
+        NodeDto file = new NodeDto(UUID.randomUUID(), docs.id(), "Курсовая_проект.docx", NodeType.FILE,
+                2_500_000L, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", now, now);
+        nodes.put(file.id(), file);
+    }
+
+    // ---------- Аутентификация ----------
+
+    @Override
+    public TokenPair register(RegisterRequest request) throws NetworkException {
+        simulateDelay();
+        return new TokenPair("fake-access-token", "fake-refresh-token");
+    }
+
+    @Override
+    public TokenPair login(LoginRequest request) throws NetworkException {
+        simulateDelay();
+        return new TokenPair("fake-access-token", "fake-refresh-token");
+    }
+
+    @Override
+    public TokenPair refresh(RefreshRequest request) throws NetworkException {
+        simulateDelay();
+        return new TokenPair("new-access-token", "new-refresh-token");
+    }
+
+    @Override
+    public void logout(RefreshRequest request) throws NetworkException {
+        simulateDelay();
+    }
+
+    @Override
+    public UserDto getMe() throws NetworkException {
+        simulateDelay();
+        long usedBytes;
+        synchronized (lock) {
+            usedBytes = nodes.values().stream().mapToLong(NodeDto::sizeBytes).sum();
+        }
+        return new UserDto(UUID.randomUUID(), "nikita@clouddrive.ru", "Никита",
+                15L * 1024 * 1024 * 1024, usedBytes);
+    }
+
+    // ---------- Узлы ----------
+
+    @Override
+    public NodeDto getRoot() throws NetworkException {
+        simulateDelay();
+        synchronized (lock) {
+            return nodes.get(rootId);
+        }
+    }
+
+    @Override
+    public NodeWithPathDto getNode(UUID id) throws ApiException, NetworkException {
+        simulateDelay();
+        synchronized (lock) {
+            NodeDto target = require(id);
+
+            List<NodeDto> path = new ArrayList<>();
+            UUID parentId = target.parentId();
+            while (parentId != null) {
+                NodeDto parent = nodes.get(parentId);
+                path.add(0, parent);
+                parentId = parent.parentId();
+            }
+            return new NodeWithPathDto(target, List.copyOf(path));
+        }
+    }
+
+    @Override
+    public PageDto<NodeDto> getChildren(UUID id, int page, int size) throws ApiException, NetworkException {
+        simulateDelay();
+        synchronized (lock) {
+            requireFolder(id);
+
+            List<NodeDto> all = nodes.values().stream()
+                    .filter(n -> id.equals(n.parentId()))
+                    .sorted(SERVER_ORDER)
+                    .toList();
+
+            int from = Math.min(page * size, all.size());
+            int to = Math.min(from + size, all.size());
+            return new PageDto<>(List.copyOf(all.subList(from, to)), page, size, all.size());
+        }
+    }
+
+    @Override
+    public NodeDto createFolder(CreateFolderRequest request) throws ApiException, NetworkException {
+        simulateDelay();
+        synchronized (lock) {
+            String name = requireValidName(request.name());
+            requireFolder(request.parentId());
+            requireNameFree(request.parentId(), name, null);
+
+            NodeDto folder = newFolder(request.parentId(), name);
+            nodes.put(folder.id(), folder);
+            return folder;
+        }
+    }
+
+    @Override
+    public NodeDto updateNode(UUID id, UpdateNodeRequest request) throws ApiException, NetworkException {
+        simulateDelay();
+        synchronized (lock) {
+            NodeDto existing = require(id);
+            if (existing.parentId() == null) {
+                throw new ApiException(ErrorCode.VALIDATION_FAILED, "Корневую папку нельзя изменить");
+            }
+
+            String newName = request.name() != null ? requireValidName(request.name()) : existing.name();
+            UUID newParentId = request.parentId() != null ? request.parentId() : existing.parentId();
+
+            if (!newParentId.equals(existing.parentId())) {
+                requireFolder(newParentId);
+                if (existing.type() == NodeType.FOLDER
+                        && (newParentId.equals(id) || isInside(newParentId, id))) {
+                    throw new ApiException(ErrorCode.NODE_CYCLE, "Папку нельзя переместить внутрь неё самой");
+                }
+            }
+            requireNameFree(newParentId, newName, id);
+
+            NodeDto updated = new NodeDto(id, newParentId, newName, existing.type(),
+                    existing.sizeBytes(), existing.mimeType(), existing.createdAt(), Instant.now());
+            nodes.put(id, updated);
+            return updated;
+        }
+    }
+
+    @Override
+    public void deleteNode(UUID id) throws ApiException, NetworkException {
+        simulateDelay();
+        synchronized (lock) {
+            NodeDto existing = require(id);
+            if (existing.parentId() == null) {
+                throw new ApiException(ErrorCode.VALIDATION_FAILED, "Корневую папку нельзя удалить");
+            }
+
+            Deque<UUID> toVisit = new ArrayDeque<>(List.of(id));
+            List<UUID> toDelete = new ArrayList<>();
+            while (!toVisit.isEmpty()) {
+                UUID current = toVisit.pop();
+                toDelete.add(current);
+                nodes.values().stream()
+                        .filter(n -> current.equals(n.parentId()))
+                        .forEach(n -> toVisit.push(n.id()));
+            }
+            toDelete.forEach(nodes::remove);
+        }
+    }
+
+    // ---------- Файлы: T-15 ----------
+
+    @Override
+    public NodeDto uploadFile(UUID folderId, String name, Path file, LongConsumer progressListener) {
+        throw new UnsupportedOperationException("T-15");
+    }
+
+    @Override
+    public InputStream downloadFile(UUID id) {
+        throw new UnsupportedOperationException("T-15");
+    }
+
+    // ---------- Вспомогательное (вызывать только под lock) ----------
+
+    private static NodeDto newFolder(UUID parentId, String name) {
+        Instant now = Instant.now();
+        return new NodeDto(UUID.randomUUID(), parentId, name, NodeType.FOLDER, 0L, null, now, now);
+    }
+
+    private NodeDto require(UUID id) throws ApiException {
+        NodeDto node = id == null ? null : nodes.get(id);
+        if (node == null) {
+            throw new ApiException(ErrorCode.NODE_NOT_FOUND, "Узел не найден");
+        }
+        return node;
+    }
+
+    private NodeDto requireFolder(UUID id) throws ApiException {
+        NodeDto node = require(id);
+        if (node.type() != NodeType.FOLDER) {
+            throw new ApiException(ErrorCode.NODE_NOT_A_FOLDER, "Это не папка");
+        }
+        return node;
+    }
+
+    private static String requireValidName(String name) throws ApiException {
+        String error = NodeNameRules.check(name);
+        if (error != null) {
+            throw new ApiException(ErrorCode.NODE_NAME_INVALID, error);
+        }
+        return name.trim();
+    }
+
+    /** Имя занято, если в папке есть другой узел с тем же именем (exceptId — сам переименовываемый узел). */
+    private void requireNameFree(UUID parentId, String name, UUID exceptId) throws ApiException {
+        boolean taken = nodes.values().stream()
+                .anyMatch(n -> parentId.equals(n.parentId())
+                        && n.name().equals(name)
+                        && !n.id().equals(exceptId));
+        if (taken) {
+            throw new ApiException(ErrorCode.NODE_NAME_CONFLICT, "Имя уже занято");
+        }
+    }
+
+    /** true, если candidateId лежит где-то внутри папки ancestorId. */
+    private boolean isInside(UUID candidateId, UUID ancestorId) {
+        UUID current = nodes.get(candidateId).parentId();
+        while (current != null) {
+            if (current.equals(ancestorId)) {
+                return true;
+            }
+            current = nodes.get(current).parentId();
+        }
+        return false;
     }
 
     private void simulateDelay() throws NetworkException {
@@ -60,75 +269,4 @@ public class FakeStorageApi implements StorageApi {
             throw new NetworkException("Запрос прерван", e);
         }
     }
-
-    @Override
-    public TokenPair register(RegisterRequest request) throws ApiException, NetworkException {
-        simulateDelay();
-        return new TokenPair("fake-access-token", "fake-refresh-token");
-    }
-
-    @Override
-    public TokenPair login(LoginRequest request) throws ApiException, NetworkException {
-        simulateDelay();
-        return new TokenPair("fake-access-token", "fake-refresh-token");
-    }
-
-    @Override
-    public TokenPair refresh(RefreshRequest request) throws ApiException, NetworkException {
-        simulateDelay();
-        return new TokenPair("new-access-token", "new-refresh-token");
-    }
-
-    @Override
-    public void logout(RefreshRequest request) throws ApiException, NetworkException {
-        simulateDelay();
-    }
-
-    @Override
-    public UserDto getMe() throws ApiException, NetworkException {
-        simulateDelay();
-        return new UserDto(UUID.randomUUID(), "nikita@clouddrive.ru", "Никита", 15L * 1024 * 1024 * 1024, 2500000L);
-    }
-
-    @Override
-    public NodeDto getRoot() throws ApiException, NetworkException {
-        simulateDelay();
-        return nodes.get(rootId);
-    }
-
-    @Override
-    public NodeWithPathDto getNode(UUID id) throws ApiException, NetworkException {
-        simulateDelay();
-        NodeDto target = nodes.get(id);
-        if (target == null) throw new ApiException(ErrorCode.NODE_NOT_FOUND, "Узел не найден");
-
-        List<NodeDto> path = new ArrayList<>();
-        // Начинаем собирать путь не с самого узла, а с его родителя
-        NodeDto current = target.parentId() != null ? nodes.get(target.parentId()) : null;
-        while (current != null) {
-            path.add(0, current);
-            current = current.parentId() != null ? nodes.get(current.parentId()) : null;
-        }
-        return new NodeWithPathDto(target, path);
-    }
-
-    @Override
-    public PageDto<NodeDto> getChildren(UUID id, int page, int size) throws ApiException, NetworkException {
-        simulateDelay();
-        if (!nodes.containsKey(id)) throw new ApiException(ErrorCode.NODE_NOT_FOUND, "Папка не найдена");
-        List<NodeDto> items = children.getOrDefault(id, Collections.emptyList());
-        return new PageDto<>(items, page, size, items.size());
-    }
-
-    // Заглушки для будущих задач T-14 и T-15
-    @Override
-    public NodeDto createFolder(CreateFolderRequest request) { throw new UnsupportedOperationException("T-14"); }
-    @Override
-    public NodeDto updateNode(UUID id, UpdateNodeRequest request) { throw new UnsupportedOperationException("T-14"); }
-    @Override
-    public void deleteNode(UUID id) { throw new UnsupportedOperationException("T-14"); }
-    @Override
-    public NodeDto uploadFile(UUID folderId, String name, Path file, LongConsumer progressListener) { throw new UnsupportedOperationException("T-15"); }
-    @Override
-    public InputStream downloadFile(UUID id) { throw new UnsupportedOperationException("T-15"); }
 }

@@ -2,22 +2,39 @@ package gsu.cloudstorage.client.view;
 
 import gsu.cloudstorage.api.dto.NodeDto;
 import gsu.cloudstorage.api.dto.NodeType;
+import gsu.cloudstorage.api.dto.NodeWithPathDto;
 import gsu.cloudstorage.client.app.AppContext;
+import gsu.cloudstorage.client.util.Dialogs;
+import gsu.cloudstorage.client.util.FolderTree;
 import gsu.cloudstorage.client.util.SizeFormat;
 import gsu.cloudstorage.client.viewmodel.BrowserViewModel;
 import gsu.cloudstorage.client.viewmodel.MainViewModel;
 import javafx.beans.property.SimpleStringProperty;
 import javafx.event.ActionEvent;
 import javafx.fxml.FXML;
-import javafx.scene.control.*;
+import javafx.scene.Node;
+import javafx.scene.control.ContextMenu;
+import javafx.scene.control.Label;
+import javafx.scene.control.MenuItem;
+import javafx.scene.control.ProgressBar;
+import javafx.scene.control.TableColumn;
+import javafx.scene.control.TableRow;
+import javafx.scene.control.TableView;
+import javafx.scene.control.TreeCell;
+import javafx.scene.control.TreeItem;
+import javafx.scene.control.TreeView;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.MouseButton;
 
-import java.time.DateTimeException;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
 
 public class MainController {
+
+    private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")
+            .withZone(ZoneId.systemDefault());
 
     @FXML private Label userNameLabel;
     @FXML private Label userEmailLabel;
@@ -29,126 +46,206 @@ public class MainController {
     @FXML private Label pathLabel;
 
     private final AppContext context;
-    private final MainViewModel viewModel;
+    private final MainViewModel mainViewModel;
     private final BrowserViewModel browserViewModel;
-
-    private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")
-            .withZone(ZoneId.systemDefault());
 
     public MainController(AppContext context) {
         this.context = context;
-        this.viewModel = new MainViewModel(context.api(), context.session(), context.background());
+        this.mainViewModel = new MainViewModel(context.api(), context.session(), context.background());
         this.browserViewModel = new BrowserViewModel(context.api(), context.background(), context.ui());
     }
 
     @FXML
     public void initialize() {
-        userNameLabel.textProperty().bind(viewModel.userNameProperty());
-        userEmailLabel.textProperty().bind(viewModel.userEmailProperty());
-        quotaLabel.textProperty().bind(viewModel.quotaTextProperty());
-        quotaProgressBar.progressProperty().bind(viewModel.quotaRatioProperty());
+        userNameLabel.textProperty().bind(mainViewModel.userNameProperty());
+        userEmailLabel.textProperty().bind(mainViewModel.userEmailProperty());
+        quotaLabel.textProperty().bind(mainViewModel.quotaTextProperty());
+        quotaProgressBar.progressProperty().bind(mainViewModel.quotaRatioProperty());
 
-        setupTableColumns();
+        setupTable();
+        setupTree();
+        setupContextMenu();
+
+        browserViewModel.errorMessageProperty().addListener((obs, oldMessage, message) -> {
+            if (message != null && !message.isEmpty()) {
+                Dialogs.showError("Ошибка", "Не удалось выполнить операцию", message);
+            }
+        });
+
+        browserViewModel.currentFolderProperty().addListener((obs, oldFolder, folder) -> {
+            if (folder != null) {
+                pathLabel.setText(formatPath(folder));
+            }
+        });
+
+        browserViewModel.structureVersionProperty().addListener((obs, oldVersion, version) -> refreshTree());
+
+        browserViewModel.loadRoot();
+    }
+
+    // ---------- Таблица ----------
+
+    @SuppressWarnings("unchecked")
+    private void setupTable() {
+        TableColumn<NodeDto, String> nameCol = (TableColumn<NodeDto, String>) fileTableView.getColumns().get(0);
+        nameCol.setCellValueFactory(cell -> {
+            NodeDto node = cell.getValue();
+            String icon = node.type() == NodeType.FOLDER ? "📁 " : "📄 ";
+            return new SimpleStringProperty(icon + node.name());
+        });
+
+        TableColumn<NodeDto, String> dateCol = (TableColumn<NodeDto, String>) fileTableView.getColumns().get(1);
+        dateCol.setCellValueFactory(cell ->
+                new SimpleStringProperty(DATE_FORMATTER.format(cell.getValue().updatedAt())));
+
+        TableColumn<NodeDto, String> sizeCol = (TableColumn<NodeDto, String>) fileTableView.getColumns().get(2);
+        sizeCol.setCellValueFactory(cell -> {
+            NodeDto node = cell.getValue();
+            return new SimpleStringProperty(node.type() == NodeType.FOLDER ? "" : SizeFormat.format(node.sizeBytes()));
+        });
+
+        TableColumn<NodeDto, String> typeCol = (TableColumn<NodeDto, String>) fileTableView.getColumns().get(3);
+        typeCol.setCellValueFactory(cell ->
+                new SimpleStringProperty(cell.getValue().type() == NodeType.FOLDER ? "Папка" : "Файл"));
+
         fileTableView.setItems(browserViewModel.getChildren());
 
-        fileTableView.setRowFactory(tv -> {
+        fileTableView.setRowFactory(table -> {
             TableRow<NodeDto> row = new TableRow<>();
             row.setOnMouseClicked(event -> {
-                if (!row.isEmpty() && event.getButton() == MouseButton.PRIMARY && event.getClickCount() == 2) {
-                    NodeDto clickNode = row.getItem();
-                    if (clickNode.type() == NodeType.FOLDER) {
-                        browserViewModel.openFolder(clickNode.id());
-                    }
+                if (!row.isEmpty() && event.getButton() == MouseButton.PRIMARY && event.getClickCount() == 2
+                        && row.getItem().type() == NodeType.FOLDER) {
+                    browserViewModel.openFolder(row.getItem().id());
                 }
             });
             return row;
         });
 
         fileTableView.setOnKeyPressed(event -> {
-            if (event.getCode() == KeyCode.F5) browserViewModel.refresh();
-            if (event.getCode() == KeyCode.BACK_SPACE) browserViewModel.goUp();
-        });
-
-        setupTreeView();
-
-        browserViewModel.currentFolderProperty().addListener((obs, oldVal, newVal) -> {
-            if (newVal != null) {
-                StringBuilder pathStr = new StringBuilder();
-                for (NodeDto node : newVal.path()) {
-                    pathStr.append(node.name().equals("root") ? "☁ CloudDrive" : node.name()).append(" / ");
-                }
-                pathStr.append(newVal.node().name().equals("root") ? "☁ CloudDrive" : newVal.node().name());
-                if (pathLabel != null) {
-                    pathLabel.setText(pathStr.toString());
-                }
+            if (event.getCode() == KeyCode.F5) {
+                browserViewModel.refresh();
+            } else if (event.getCode() == KeyCode.BACK_SPACE) {
+                browserViewModel.goUp();
+            } else if (event.getCode() == KeyCode.DELETE) {
+                deleteSelected();
             }
         });
-
-        browserViewModel.loadRoot();
     }
 
-    @SuppressWarnings("unchecked")
-    private void setupTableColumns() {
-        TableColumn<NodeDto, String> nameCol = (TableColumn<NodeDto, String>) fileTableView.getColumns().get(0);
-        nameCol.setCellValueFactory(cellData -> {
-            NodeDto node = cellData.getValue();
-            String prefix = node.type() == NodeType.FOLDER ? "📁 " : "📄 ";
-            return new SimpleStringProperty(prefix + node.name());
-        });
+    // ---------- Дерево ----------
 
-        TableColumn<NodeDto, String> dateCol = (TableColumn<NodeDto, String>) fileTableView.getColumns().get(1);
-        dateCol.setCellValueFactory(cellData ->
-                new SimpleStringProperty(DATE_FORMATTER.format(cellData.getValue().updatedAt())));
-
-        TableColumn<NodeDto, String> sizeCol = (TableColumn<NodeDto, String>) fileTableView.getColumns().get(2);
-        sizeCol.setCellValueFactory(cellData -> {
-            NodeDto node = cellData.getValue();
-            return new SimpleStringProperty(node.type() == NodeType.FOLDER ? "" : SizeFormat.format(node.sizeBytes()));
-        });
-
-        TableColumn<NodeDto, String> typeCol = (TableColumn<NodeDto, String>) fileTableView.getColumns().get(3);
-        typeCol.setCellValueFactory(cellData -> {
-            NodeDto node = cellData.getValue();
-            return new SimpleStringProperty(node.type() == NodeType.FOLDER ? "Папка" : "Файл");
-        });
-    }
-
-    private void setupTreeView() {
+    private void setupTree() {
         folderTreeView.setShowRoot(true);
-        folderTreeView.setCellFactory(tv -> new TreeCell<>() {
-            @Override
-            protected void updateItem(NodeDto item, boolean empty) {
-                super.updateItem(item, empty);
-                if (empty || item == null) {
-                    setText(null);
-                    setGraphic(null);
-                } else {
-                    setText("📁 " + (item.name().equals("root") ? "CloudDrive" : item.name()));
+        folderTreeView.setCellFactory(tree -> {
+            TreeCell<NodeDto> cell = FolderTree.createCell();
+            cell.setOnMouseClicked(event -> {
+                if (cell.isEmpty() || cell.getItem() == null || event.getButton() != MouseButton.PRIMARY) {
+                    return;
                 }
-            }
+                Node arrow = cell.getDisclosureNode();
+                if (arrow != null && arrow.getBoundsInParent().contains(event.getX(), event.getY())) {
+                    return;
+                }
+                browserViewModel.openFolder(cell.getItem().id());
+            });
+            return cell;
         });
 
-        browserViewModel.currentFolderProperty().addListener((obs, oldVal, newVal) -> {
-            if (newVal != null && folderTreeView.getRoot() == null) {
-                NodeDto rootNode = newVal.path().isEmpty() ? newVal.node() : newVal.path().get(0);
-                TreeItem<NodeDto> rootItem = new TreeItem<>(rootNode);
-                rootItem.setExpanded(true);
+        browserViewModel.currentFolderProperty().addListener((obs, oldFolder, folder) -> {
+            if (folder != null && folderTreeView.getRoot() == null) {
+                NodeDto rootFolder = folder.path().isEmpty() ? folder.node() : folder.path().get(0);
+                TreeItem<NodeDto> rootItem = FolderTree.createItem(rootFolder, browserViewModel::loadSubfolders, null);
                 folderTreeView.setRoot(rootItem);
-
-                // Простая реализация T-13: при выборе узла в дереве - открывать его в таблице
-                folderTreeView.setOnMouseClicked(event -> {
-                    TreeItem<NodeDto> selected = folderTreeView.getSelectionModel().getSelectedItem();
-                    if (selected != null) {
-                        browserViewModel.openFolder(selected.getValue().id());
-                    }
-                });
+                rootItem.setExpanded(true); // подгрузит подпапки корня
             }
         });
     }
+
+    private void refreshTree() {
+        TreeItem<NodeDto> root = folderTreeView.getRoot();
+        if (root != null && root.isExpanded()) {
+            FolderTree.reloadChildren(root, browserViewModel::loadSubfolders, null);
+        }
+    }
+
+    private static String formatPath(NodeWithPathDto folder) {
+        List<String> parts = new ArrayList<>();
+        folder.path().forEach(node -> parts.add(FolderTree.displayName(node)));
+        parts.add(FolderTree.displayName(folder.node()));
+        return String.join(" / ", parts);
+    }
+
+    // ---------- Контекстное меню ----------
+
+    private void setupContextMenu() {
+        MenuItem createFolderItem = new MenuItem("Новая папка");
+        createFolderItem.setOnAction(e -> createFolder());
+
+        MenuItem renameItem = new MenuItem("Переименовать");
+        renameItem.setOnAction(e -> renameSelected());
+
+        MenuItem moveItem = new MenuItem("Переместить");
+        moveItem.setOnAction(e -> moveSelected());
+
+        MenuItem deleteItem = new MenuItem("Удалить");
+        deleteItem.setOnAction(e -> deleteSelected());
+
+        ContextMenu contextMenu = new ContextMenu(createFolderItem, renameItem, moveItem, deleteItem);
+        contextMenu.setOnShowing(e -> {
+            boolean nothingSelected = fileTableView.getSelectionModel().isEmpty();
+            renameItem.setDisable(nothingSelected);
+            moveItem.setDisable(nothingSelected);
+            deleteItem.setDisable(nothingSelected);
+        });
+        fileTableView.setContextMenu(contextMenu);
+    }
+
+    private void createFolder() {
+        Dialogs.showTextInput("Новая папка", "Создание папки", "Введите имя:", "Новая папка")
+                .ifPresent(browserViewModel::createFolder);
+    }
+
+    private void renameSelected() {
+        NodeDto selected = fileTableView.getSelectionModel().getSelectedItem();
+        if (selected == null) {
+            return;
+        }
+        Dialogs.showTextInput("Переименование", "Изменение имени", "Новое имя:", selected.name())
+                .filter(newName -> !newName.trim().equals(selected.name()))
+                .ifPresent(newName -> browserViewModel.renameNode(selected.id(), newName));
+    }
+
+    private void moveSelected() {
+        NodeDto selected = fileTableView.getSelectionModel().getSelectedItem();
+        TreeItem<NodeDto> treeRoot = folderTreeView.getRoot();
+        if (selected == null || treeRoot == null) {
+            return;
+        }
+        Dialogs.showFolderSelection("Перемещение", "Куда переместить «" + selected.name() + "»?",
+                        treeRoot.getValue(), browserViewModel::loadSubfolders, selected.id())
+                .filter(targetId -> !targetId.equals(selected.parentId())) // уже лежит там
+                .ifPresent(targetId -> browserViewModel.moveNode(selected.id(), targetId));
+    }
+
+    private void deleteSelected() {
+        NodeDto selected = fileTableView.getSelectionModel().getSelectedItem();
+        if (selected == null) {
+            return;
+        }
+        String text = selected.type() == NodeType.FOLDER
+                ? "Удалить папку «" + selected.name() + "» вместе со всем содержимым?\nБудет удалено безвозвратно."
+                : "Удалить файл «" + selected.name() + "»?\nБудет удалено безвозвратно.";
+
+        if (Dialogs.showConfirmation("Подтверждение", "Удаление", text)) {
+            browserViewModel.deleteNode(selected.id());
+        }
+    }
+
+    // ---------- Прочее ----------
 
     @FXML
     public void onLogoutClick(ActionEvent event) {
-        viewModel.logout();
+        mainViewModel.logout();
         context.router().showLogin();
     }
 }

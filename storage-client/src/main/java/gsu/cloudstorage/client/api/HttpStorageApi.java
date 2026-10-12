@@ -101,12 +101,14 @@ public class HttpStorageApi implements StorageApi {
             }
 
             int status = response.statusCode();
-            if (status >= 200 && status <= 300) {
+            if (status >= 200 && status < 300) {
                 return json.readValue(response.body(), new tools.jackson.core.type.TypeReference<PageDto<NodeDto>>() {
                 });
             }
             throw toApiException(response);
-        } catch (IOException | tools.jackson.core.JacksonException e) {
+        } catch (tools.jackson.core.JacksonException e) {
+            throw new ApiException(ErrorCode.INTERNAL_ERROR, "Некорректный ответ сервера");
+        } catch (IOException e) {
             throw new NetworkException("Сервер недоступен", e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -115,13 +117,24 @@ public class HttpStorageApi implements StorageApi {
     }
 
     @Override
-    public NodeDto createFolder(CreateFolderRequest request) { throw new UnsupportedOperationException("T-14"); }
+    public NodeDto createFolder(CreateFolderRequest request) throws ApiException, NetworkException {
+        return postJson("/nodes", request, NodeDto.class, true);
+    }
 
     @Override
-    public NodeDto updateNode(UUID id, UpdateNodeRequest request) { throw new UnsupportedOperationException("T-14"); }
+    public NodeDto updateNode(UUID id, UpdateNodeRequest request) throws ApiException, NetworkException {
+        HttpRequest.Builder builder = request("/nodes/" + id)
+                .header("Content-Type", "application/json")
+                .method("PATCH", HttpRequest.BodyPublishers.ofString(json.writeValueAsString(request)));
+
+        return send(builder, NodeDto.class, true);
+    }
 
     @Override
-    public void deleteNode(UUID id) { throw new UnsupportedOperationException("T-14"); }
+    public void deleteNode(UUID id) throws ApiException, NetworkException {
+        HttpRequest.Builder builder = request("/nodes/" + id).DELETE();
+        send(builder, Void.class, true);
+    }
 
     @Override
     public NodeDto uploadFile(UUID folderId, String name, Path file, LongConsumer progressListener) {
