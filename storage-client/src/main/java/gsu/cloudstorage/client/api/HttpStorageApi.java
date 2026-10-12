@@ -74,13 +74,45 @@ public class HttpStorageApi implements StorageApi {
     }
 
     @Override
-    public NodeDto getRoot() { throw new UnsupportedOperationException("T-13"); }
+    public NodeDto getRoot() throws ApiException, NetworkException {
+        return send(request("/nodes/root").GET(), NodeDto.class, true);
+    }
 
     @Override
-    public NodeWithPathDto getNode(UUID id) { throw new UnsupportedOperationException("T-13"); }
+    public NodeWithPathDto getNode(UUID id) throws ApiException, NetworkException {
+        return send(request("/nodes/" + id).GET(), NodeWithPathDto.class, true);
+    }
 
     @Override
-    public PageDto<NodeDto> getChildren(UUID id, int page, int size) { throw new UnsupportedOperationException("T-13"); }
+    public PageDto<NodeDto> getChildren(UUID id, int page, int size) throws ApiException, NetworkException {
+        String path = "/nodes/" + id + "/children?page=" + page + "&size=" + size;
+        HttpRequest.Builder builder = request(path).GET();
+
+        try {
+            String usedAccessToken = attachAccessToken(builder);
+            HttpResponse<String> response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+
+            if (response.statusCode() == 401 && toApiException(response).getErrorCode() == ErrorCode.AUTH_TOKEN_EXPIRED) {
+                if (!refreshAfterExpired(usedAccessToken)) {
+                    throw new ApiException(ErrorCode.AUTH_TOKEN_EXPIRED, "Сессия истекла");
+                }
+                attachAccessToken(builder);
+                response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+            }
+
+            int status = response.statusCode();
+            if (status >= 200 && status <= 300) {
+                return json.readValue(response.body(), new tools.jackson.core.type.TypeReference<PageDto<NodeDto>>() {
+                });
+            }
+            throw toApiException(response);
+        } catch (IOException | tools.jackson.core.JacksonException e) {
+            throw new NetworkException("Сервер недоступен", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new NetworkException("Запрос прерван", e);
+        }
+    }
 
     @Override
     public NodeDto createFolder(CreateFolderRequest request) { throw new UnsupportedOperationException("T-14"); }
