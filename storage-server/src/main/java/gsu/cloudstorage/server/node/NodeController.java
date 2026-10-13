@@ -38,7 +38,7 @@ public class NodeController {
         return nodeService.getChildren(id, userId, page, size);
     }
 
-    @PostMapping("/folders")
+    @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public NodeDto createFolder(@Valid @RequestBody CreateFolderRequest request,
                                 @AuthenticationPrincipal UUID userId) {

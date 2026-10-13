@@ -77,22 +77,22 @@ public class NodeIntegrationTest extends BaseIntegrationTest {
     void shouldRejectDuplicateNameInSameFolder() throws Exception {
         createFolder(userToken, userRootId, "Documents");
 
-        postJson("/nodes/folders", new CreateFolderRequest(userRootId, "Documents"), userToken)
+        postJson("/nodes", new CreateFolderRequest(userRootId, "Documents"), userToken)
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value(ErrorCode.NODE_NAME_CONFLICT.name()));
     }
 
     @Test
     void shouldRejectInvalidNameWith422() throws Exception {
-        postJson("/nodes/folders", new CreateFolderRequest(userRootId, "invalid/name"), userToken)
+        postJson("/nodes", new CreateFolderRequest(userRootId, "invalid/name"), userToken)
                 .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.code").value(ErrorCode.NODE_NAME_INVALID.name()));
 
-        postJson("/nodes/folders", new CreateFolderRequest(userRootId, ".."), userToken)
+        postJson("/nodes", new CreateFolderRequest(userRootId, ".."), userToken)
                 .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.code").value(ErrorCode.NODE_NAME_INVALID.name()));
 
-        postJson("/nodes/folders", new CreateFolderRequest(userRootId, "  "), userToken)
+        postJson("/nodes", new CreateFolderRequest(userRootId, "  "), userToken)
                 .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.code").value(ErrorCode.NODE_NAME_INVALID.name()));
     }
@@ -168,7 +168,7 @@ public class NodeIntegrationTest extends BaseIntegrationTest {
     }
 
     private NodeDto createFolder(String token, UUID parentId, String name) throws Exception {
-        String body = postJson("/nodes/folders", new CreateFolderRequest(parentId, name), token)
+        String body = postJson("/nodes", new CreateFolderRequest(parentId, name), token)
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
         return objectMapper.readValue(body, NodeDto.class);
