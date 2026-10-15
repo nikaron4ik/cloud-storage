@@ -28,6 +28,9 @@ public interface NodeRepository extends JpaRepository<Node, UUID> {
     /** Постраничная выборка дочерних узлов в папке */
     Page<Node> findByOwnerIdAndParentId(UUID ownerId, UUID parentId, Pageable pageable);
 
+    /** Получение всех узлов по списку ID */
+    List<Node> findAllByIdInAndOwnerId(List<UUID> ids, UUID ownerId);
+
     /**
      * Построение цепочки предков от корня до родительского узла.
      * Рекурсивный CTE поднимается от nodeId вверх к корню, а ORDER BY depth DESC

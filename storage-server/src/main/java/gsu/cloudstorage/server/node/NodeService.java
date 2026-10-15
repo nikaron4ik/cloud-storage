@@ -1,9 +1,8 @@
 package gsu.cloudstorage.server.node;
 
 import gsu.cloudstorage.api.dto.*;
-import gsu.cloudstorage.server.common.ConflictException;
-import gsu.cloudstorage.server.common.NotFoundException;
-import gsu.cloudstorage.server.common.UnprocessableException;
+import gsu.cloudstorage.server.common.*;
+import gsu.cloudstorage.server.storage.FileStorageService;
 import gsu.cloudstorage.server.user.User;
 import gsu.cloudstorage.server.user.UserRepository;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -13,7 +12,12 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionSynchronization;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -24,10 +28,14 @@ public class NodeService {
 
     private final NodeRepository nodeRepository;
     private final UserRepository userRepository;
+    private final FileStorageService fileStorageService;
 
-    public NodeService(NodeRepository nodeRepository, UserRepository userRepository) {
+    public NodeService(NodeRepository nodeRepository,
+                       UserRepository userRepository,
+                       FileStorageService fileStorageService) {
         this.nodeRepository = nodeRepository;
         this.userRepository = userRepository;
+        this.fileStorageService = fileStorageService;
     }
 
     /**
@@ -114,7 +122,7 @@ public class NodeService {
         Node targetParent = node.getParent();
         String targetName = node.getName();
 
-        if (request.parentId() != null && !request.parentId().equals(node.getParent())) {
+        if (request.parentId() != null && !request.parentId().equals(node.parentId())) {
             targetParent = findNodeOrThrow(request.parentId(), ownerId);
 
             if (!targetParent.isFolder()) {
@@ -145,6 +153,93 @@ public class NodeService {
         return toDto(node);
     }
 
+    /**
+     * Потоковая загрузка файла.
+     */
+    @Transactional
+    public NodeDto uploadFile(UUID ownerId, UUID folderId, String name,
+                              InputStream inputStream, long contentLength, String contentType) {
+        if (contentLength <= 0) {
+            throw new LengthRequiredException("Требуется заголовок Content-Length больше 0");
+        }
+
+        Node parent = findNodeOrThrow(folderId, ownerId);
+        if (!parent.isFolder()) {
+            throw new ConflictException(ErrorCode.NODE_NOT_A_FOLDER, "Родительский узел не являет папкой");
+        }
+
+        String normalizedName = NameValidator.validateAndNormalize(name);
+
+        if (nodeRepository.existsByOwnerIdAndParentIdAndName(ownerId, parent.getId(), normalizedName)) {
+            throw new ConflictException(ErrorCode.NODE_NAME_CONFLICT, "Элемент с таким именем уже существует в папке");
+        }
+
+        User user = userRepository.findById(ownerId)
+                .orElseThrow(() -> new NotFoundException(ErrorCode.AUTH_TOKEN_INVALID, "Пользователь не найден"));
+
+        if (user.getUsedBytes() + contentLength > user.getQuotaBytes()) {
+            throw new QuotaExceededException("Превышена дисковая квота пользователя");
+        }
+
+        String mimeType = (contentType != null && !contentType.isBlank()) ? contentType : "application/octet-stream";
+
+        Node fileNode = new Node(user, parent, normalizedName, NodeType.FILE);
+        fileNode.setSizeBytes(contentLength);
+        fileNode.setMimeType(mimeType);
+        fileNode = nodeRepository.saveAndFlush(fileNode);
+
+        UUID fileId = fileNode.getId();
+
+        try {
+            fileStorageService.save(fileId, inputStream, contentLength);
+        } catch (UploadIncompleteException exception) {
+            fileStorageService.delete(fileId);
+            throw exception;
+        } catch (IOException exception) {
+            fileStorageService.delete(fileId);
+            throw new InternalException("Ошибка дискового хранилища: " + exception.getMessage(), exception);
+        }
+
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status != STATUS_COMMITTED) {
+                    fileStorageService.delete(fileId);
+                }
+            }
+        });
+
+        userRepository.updateUsedBytes(ownerId, contentLength);
+
+        return toDto(fileNode);
+    }
+
+    /**
+     * Потоковое скачивание файла
+     */
+    @Transactional(readOnly = true)
+    public DownloadFileResult download(UUID id, UUID ownerId) {
+        Node node = findNodeOrThrow(id, ownerId);
+        if (!node.isFile()) {
+            throw new ConflictException(ErrorCode.NODE_NOT_A_FOLDER, "Узел не является файлом");
+        }
+
+        try {
+            InputStream stream = fileStorageService.openStream(node.getId());
+            return new DownloadFileResult(
+                    node.getName(),
+                    node.getMimeType() != null ? node.getMimeType() :"application/octet-stream",
+                    node.getSizeBytes(),
+                    stream
+            );
+        } catch (IOException exception) {
+            throw new NotFoundException(ErrorCode.NODE_NOT_FOUND, "Файл не найден на диске");
+        }
+    }
+
+    /**
+     * Полное рекурсивное удаление папки или файла с освобождением квоты и очисткой диска.
+     */
     @Transactional
     public void delete(UUID id, UUID ownerId) {
         Node node = findNodeOrThrow(id, ownerId);
@@ -154,13 +249,35 @@ public class NodeService {
         }
 
         List<UUID> subtreeIds = nodeRepository.findSubtreeIds(id, ownerId);
-        if (nodeRepository.containsFiles(subtreeIds)) {
-            throw new ConflictException(ErrorCode.NODE_NAME_CONFLICT, "В данный момент нельзя удалять папки, содержащие файлы");
+        List<Node> allSubtreeNodes = nodeRepository.findAllByIdInAndOwnerId(subtreeIds, ownerId);
+
+        List<UUID> fileIdsToDelete = new ArrayList<>();
+        long reclaimedBytes = 0;
+
+        for (Node n : allSubtreeNodes) {
+            if (n.getType() == NodeType.FILE) {
+                fileIdsToDelete.add(n.getId());
+                if (n.getSizeBytes() != null) {
+                    reclaimedBytes += n.getSizeBytes();
+                }
+            }
         }
 
-        nodeRepository.delete(node);
-    }
+        if (reclaimedBytes > 0) {
+            userRepository.updateUsedBytes(ownerId, -reclaimedBytes);
+        }
 
+        nodeRepository.deleteAllInBatch(allSubtreeNodes);
+
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                for (UUID fileId : fileIdsToDelete) {
+                    fileStorageService.delete(fileId);
+                }
+            }
+        });
+    }
 
     private Node findNodeOrThrow(UUID id, UUID ownerId) {
         return nodeRepository.findByIdAndOwnerId(id, ownerId)

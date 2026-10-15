@@ -21,6 +21,8 @@ springdoc:
     try-it-out-enabled: true
 
 storage:
+  root: ${STORAGE_ROOT:/data/files}
+  temp: ${STORAGE_TEMP:/data/tmp}
   jwt:
     # Только для локальной разработки. В Docker перекрывается STORAGE_JWT_SECRET.
     secret: c3VwZXItc2VjcmV0LWtleS1mb3ItbG9jYWwtZGV2ZWxvcG1lbnQtb25seS1kby1ub3QtdXNl
