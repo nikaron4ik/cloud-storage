@@ -23,6 +23,8 @@ public final class ErrorMessages {
             case NODE_CYCLE -> "Нельзя переместить папку внутрь неё самой";
             case NODE_NOT_A_FOLDER -> "Перемещать и создавать можно только внутрь папки";
             case INTERNAL_ERROR -> "Внутренняя ошибка сервера. Попробуйте позже";
+            case UPLOAD_INCOMPLETE -> "Загрузка файла прервана или завершилась с ошибкой";
+            case CONTENT_LENGTH_REQUIRED -> "Не удалось определить размер отправляемого файла";
             default -> "Произошла ошибка: " + code.name();
         };
     }

@@ -5,6 +5,7 @@ import gsu.cloudstorage.client.api.HttpStorageApi;
 import gsu.cloudstorage.client.api.StorageApi;
 import gsu.cloudstorage.client.session.ClientConfig;
 import gsu.cloudstorage.client.session.Session;
+import gsu.cloudstorage.client.transfer.TransferManager;
 import javafx.application.Platform;
 import javafx.stage.Stage;
 
@@ -22,6 +23,7 @@ public final class AppContext {
     });
     private final SceneRouter router;
     private final StorageApi api;
+    private final TransferManager transferManager;
 
     public AppContext(Stage stage) {
         this.router = new SceneRouter(stage, this);
@@ -32,6 +34,8 @@ public final class AppContext {
             this.api = new HttpStorageApi(ClientConfig.getServerUrl(), session,
                     () -> Platform.runLater(router::showLogin));
         }
+
+        this.transferManager = new TransferManager(this.api);
     }
 
     public Session session() { return session; }
@@ -40,7 +44,10 @@ public final class AppContext {
     public Executor background() { return background; }
     public Executor ui() { return Platform::runLater; }
 
+    public TransferManager transferManager() { return transferManager; }
+
     public void shutdown() {
         background.shutdownNow();
+        transferManager.shutdown();
     }
 }

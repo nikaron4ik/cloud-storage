@@ -20,16 +20,18 @@ public class MainViewModel {
     private final StorageApi api;
     private final Session session;
     private final Executor background;
+    private final Executor ui;
 
     private final StringProperty userName = new SimpleStringProperty("");
     private final StringProperty userEmail = new SimpleStringProperty("");
     private final StringProperty quotaText = new SimpleStringProperty("");
     private final DoubleProperty quotaRatio = new SimpleDoubleProperty(0);
 
-    public MainViewModel(StorageApi api, Session session, Executor background) {
+    public MainViewModel(StorageApi api, Session session, Executor background, Executor ui) {
         this.api = api;
         this.session = session;
         this.background = background;
+        this.ui = ui;
         loadFromSession();
     }
 
@@ -49,6 +51,20 @@ public class MainViewModel {
                 + " (" + Math.round(ratio * 100) + "%)");
     }
 
+    /** Перечитать профиль с сервера (после загрузки или удаления меняется занятое место). */
+    public void refreshProfile() {
+        background.execute(() -> {
+            try {
+                UserDto updated = api.getMe();
+                session.setUser(updated);
+                ui.execute(this::loadFromSession);
+            } catch (ApiException | NetworkException ignored) {
+                // Не удалось — остаются старые цифры, обновятся при следующей операции.
+            }
+        });
+    }
+
+    /** Локальный выход — сразу; отзыв refresh-токена на сервере — в фоне, его ошибка не важна. */
     public void logout() {
         TokenPair tokens = session.getTokens();
         session.clear();
@@ -58,6 +74,7 @@ public class MainViewModel {
                 try {
                     api.logout(new RefreshRequest(tokens.refreshToken()));
                 } catch (ApiException | NetworkException ignored) {
+                    // Локально пользователь уже вышел; токен на сервере истечёт сам.
                 }
             });
         }

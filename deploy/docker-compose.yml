@@ -21,6 +21,7 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile.server
     image: cloud-storage/server:dev
+    init: true
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/storage
       SPRING_DATASOURCE_USERNAME: storage

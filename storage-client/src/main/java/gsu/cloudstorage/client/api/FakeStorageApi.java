@@ -3,11 +3,15 @@ package gsu.cloudstorage.client.api;
 import gsu.cloudstorage.api.dto.*;
 import gsu.cloudstorage.client.util.NodeNameRules;
 
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
@@ -19,17 +23,24 @@ import java.util.function.LongConsumer;
 
 /**
  * Заглушка сервера для разработки UI без бэкенда (-Dcloud.fake=true).
- * Повторяет правила сервера из ARCHITECTURE.md (разделы 5.3 и 5.6), чтобы UI
+ * Повторяет правила сервера из ARCHITECTURE.md (разделы 5.3–5.6), чтобы UI
  * на фейке и на настоящем сервере вёл себя одинаково.
  */
 public class FakeStorageApi implements StorageApi {
 
     private static final long DELAY_MS = 300;
+    private static final long QUOTA_BYTES = 15L * 1024 * 1024 * 1024;
 
+    /** «Скорость» передачи: блок 1 МБ раз в 20 мс ≈ 50 МБ/с. */
+    private static final int TRANSFER_CHUNK = 1024 * 1024;
+    private static final long TRANSFER_CHUNK_DELAY_MS = 20;
+
+    /** Сначала папки, потом файлы; внутри — по имени без учёта регистра. Как на сервере. */
     private static final Comparator<NodeDto> SERVER_ORDER =
             Comparator.comparing((NodeDto n) -> n.type() != NodeType.FOLDER)
                     .thenComparing(n -> n.name().toLowerCase(Locale.ROOT));
 
+    /** Все обращения к nodes — только под этой блокировкой: вызовы идут из нескольких потоков. */
     private final Object lock = new Object();
     private final Map<UUID, NodeDto> nodes = new HashMap<>();
     private final UUID rootId;
@@ -79,12 +90,9 @@ public class FakeStorageApi implements StorageApi {
     @Override
     public UserDto getMe() throws NetworkException {
         simulateDelay();
-        long usedBytes;
         synchronized (lock) {
-            usedBytes = nodes.values().stream().mapToLong(NodeDto::sizeBytes).sum();
+            return new UserDto(UUID.randomUUID(), "nikita@clouddrive.ru", "Никита", QUOTA_BYTES, usedBytes());
         }
-        return new UserDto(UUID.randomUUID(), "nikita@clouddrive.ru", "Никита",
-                15L * 1024 * 1024 * 1024, usedBytes);
     }
 
     // ---------- Узлы ----------
@@ -195,16 +203,105 @@ public class FakeStorageApi implements StorageApi {
         }
     }
 
-    // ---------- Файлы: T-15 ----------
+    // ---------- Файлы ----------
 
     @Override
-    public NodeDto uploadFile(UUID folderId, String name, Path file, LongConsumer progressListener) {
-        throw new UnsupportedOperationException("T-15");
+    public NodeDto uploadFile(UUID folderId, String name, Path file, LongConsumer progressListener)
+            throws ApiException, NetworkException {
+        long fileSize;
+        try {
+            fileSize = Files.size(file);
+        } catch (IOException e) {
+            throw new NetworkException("Не удалось прочитать файл: " + file, e);
+        }
+
+        // 1. Проверки — как на сервере до приёма первого байта.
+        String validName;
+        synchronized (lock) {
+            validName = requireValidName(name);
+            requireFolder(folderId);
+            requireNameFree(folderId, validName, null);
+            requireQuota(fileSize);
+        }
+
+        // 2. «Передача» — без блокировки, чтобы остальной фейк не зависал.
+        try (InputStream in = Files.newInputStream(file)) {
+            byte[] buffer = new byte[TRANSFER_CHUNK];
+            long sent = 0;
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                Thread.sleep(TRANSFER_CHUNK_DELAY_MS); // при отмене задачи бросит InterruptedException
+                sent += read;
+                if (progressListener != null) {
+                    progressListener.accept(sent);
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new NetworkException("Загрузка отменена", e);
+        } catch (IOException e) {
+            throw new NetworkException("Ошибка чтения файла: " + e.getMessage(), e);
+        }
+
+        // 3. Создание узла. Проверяем ещё раз: пока шла передача, могли загрузить файл с тем же именем.
+        synchronized (lock) {
+            requireFolder(folderId);
+            requireNameFree(folderId, validName, null);
+            requireQuota(fileSize);
+
+            Instant now = Instant.now();
+            NodeDto node = new NodeDto(UUID.randomUUID(), folderId, validName, NodeType.FILE,
+                    fileSize, "application/octet-stream", now, now);
+            nodes.put(node.id(), node);
+            return node;
+        }
     }
 
     @Override
-    public InputStream downloadFile(UUID id) {
-        throw new UnsupportedOperationException("T-15");
+    public InputStream downloadFile(UUID id) throws ApiException, NetworkException {
+        simulateDelay();
+        long size;
+        synchronized (lock) {
+            NodeDto node = require(id);
+            if (node.type() != NodeType.FILE) {
+                throw new ApiException(ErrorCode.VALIDATION_FAILED, "Скачать можно только файл");
+            }
+            size = node.sizeBytes();
+        }
+        return new SlowZeroInputStream(size);
+    }
+
+    /** Поток из size нулевых байт с «сетевой» скоростью; реагирует на прерывание потока. */
+    private static final class SlowZeroInputStream extends InputStream {
+        private final long size;
+        private long position = 0;
+
+        SlowZeroInputStream(long size) {
+            this.size = size;
+        }
+
+        @Override
+        public int read() throws IOException {
+            byte[] one = new byte[1];
+            return read(one, 0, 1) == -1 ? -1 : 0;
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            if (position >= size) {
+                return -1;
+            }
+            try {
+                Thread.sleep(TRANSFER_CHUNK_DELAY_MS * length / TRANSFER_CHUNK + 1);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new InterruptedIOException("Скачивание отменено");
+            }
+            int count = (int) Math.min(length, size - position);
+            Arrays.fill(buffer, offset, offset + count, (byte) 0);
+            position += count;
+            return count;
+        }
     }
 
     // ---------- Вспомогательное (вызывать только под lock) ----------
@@ -212,6 +309,16 @@ public class FakeStorageApi implements StorageApi {
     private static NodeDto newFolder(UUID parentId, String name) {
         Instant now = Instant.now();
         return new NodeDto(UUID.randomUUID(), parentId, name, NodeType.FOLDER, 0L, null, now, now);
+    }
+
+    private long usedBytes() {
+        return nodes.values().stream().mapToLong(NodeDto::sizeBytes).sum();
+    }
+
+    private void requireQuota(long additionalBytes) throws ApiException {
+        if (usedBytes() + additionalBytes > QUOTA_BYTES) {
+            throw new ApiException(ErrorCode.QUOTA_EXCEEDED, "Недостаточно места");
+        }
     }
 
     private NodeDto require(UUID id) throws ApiException {
@@ -238,7 +345,6 @@ public class FakeStorageApi implements StorageApi {
         return name.trim();
     }
 
-    /** Имя занято, если в папке есть другой узел с тем же именем (exceptId — сам переименовываемый узел). */
     private void requireNameFree(UUID parentId, String name, UUID exceptId) throws ApiException {
         boolean taken = nodes.values().stream()
                 .anyMatch(n -> parentId.equals(n.parentId())
@@ -249,7 +355,6 @@ public class FakeStorageApi implements StorageApi {
         }
     }
 
-    /** true, если candidateId лежит где-то внутри папки ancestorId. */
     private boolean isInside(UUID candidateId, UUID ancestorId) {
         UUID current = nodes.get(candidateId).parentId();
         while (current != null) {

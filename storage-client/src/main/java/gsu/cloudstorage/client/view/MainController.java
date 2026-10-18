@@ -4,6 +4,7 @@ import gsu.cloudstorage.api.dto.NodeDto;
 import gsu.cloudstorage.api.dto.NodeType;
 import gsu.cloudstorage.api.dto.NodeWithPathDto;
 import gsu.cloudstorage.client.app.AppContext;
+import gsu.cloudstorage.client.transfer.TransferItem;
 import gsu.cloudstorage.client.util.Dialogs;
 import gsu.cloudstorage.client.util.FolderTree;
 import gsu.cloudstorage.client.util.SizeFormat;
@@ -13,10 +14,13 @@ import javafx.beans.property.SimpleStringProperty;
 import javafx.event.ActionEvent;
 import javafx.fxml.FXML;
 import javafx.scene.Node;
+import javafx.scene.control.Button;
 import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Label;
+import javafx.scene.control.ListView;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.ProgressBar;
+import javafx.scene.control.SeparatorMenuItem;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableRow;
 import javafx.scene.control.TableView;
@@ -25,7 +29,11 @@ import javafx.scene.control.TreeItem;
 import javafx.scene.control.TreeView;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.MouseButton;
+import javafx.scene.input.TransferMode;
+import javafx.stage.FileChooser;
 
+import java.io.File;
+import java.nio.file.Path;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -45,13 +53,16 @@ public class MainController {
     @FXML private TableView<NodeDto> fileTableView;
     @FXML private Label pathLabel;
 
+    @FXML private Button uploadButton;
+    @FXML private ListView<TransferItem> transfersListView;
+
     private final AppContext context;
     private final MainViewModel mainViewModel;
     private final BrowserViewModel browserViewModel;
 
     public MainController(AppContext context) {
         this.context = context;
-        this.mainViewModel = new MainViewModel(context.api(), context.session(), context.background());
+        this.mainViewModel = new MainViewModel(context.api(), context.session(), context.background(), context.ui());
         this.browserViewModel = new BrowserViewModel(context.api(), context.background(), context.ui());
     }
 
@@ -65,6 +76,8 @@ public class MainController {
         setupTable();
         setupTree();
         setupContextMenu();
+        setupTransfers();
+        setupDragAndDrop();
 
         browserViewModel.errorMessageProperty().addListener((obs, oldMessage, message) -> {
             if (message != null && !message.isEmpty()) {
@@ -72,15 +85,99 @@ public class MainController {
             }
         });
 
+        uploadButton.disableProperty().bind(browserViewModel.currentFolderProperty().isNull());
+
         browserViewModel.currentFolderProperty().addListener((obs, oldFolder, folder) -> {
             if (folder != null) {
                 pathLabel.setText(formatPath(folder));
             }
         });
 
-        browserViewModel.structureVersionProperty().addListener((obs, oldVersion, version) -> refreshTree());
+        // После любой операции над узлами — обновить дерево и квоту.
+        browserViewModel.structureVersionProperty().addListener((obs, oldVersion, version) -> {
+            refreshTree();
+            mainViewModel.refreshProfile();
+        });
 
         browserViewModel.loadRoot();
+    }
+
+    // ---------- Передачи (T-15) ----------
+
+    private void setupTransfers() {
+        transfersListView.setItems(context.transferManager().getTransfers());
+        transfersListView.setCellFactory(list -> new TransferCell(context.transferManager()::removeItem));
+    }
+
+    @FXML
+    public void onUploadClick(ActionEvent event) {
+        FileChooser chooser = new FileChooser();
+        chooser.setTitle("Выберите файлы для загрузки");
+        List<File> files = chooser.showOpenMultipleDialog(uploadButton.getScene().getWindow());
+        if (files != null && !files.isEmpty()) {
+            upload(files);
+        }
+    }
+
+    private void setupDragAndDrop() {
+        fileTableView.setOnDragOver(event -> {
+            if (event.getDragboard().hasFiles() && browserViewModel.currentFolderProperty().get() != null) {
+                event.acceptTransferModes(TransferMode.COPY);
+            }
+            event.consume();
+        });
+
+        fileTableView.setOnDragDropped(event -> {
+            boolean accepted = event.getDragboard().hasFiles() && upload(event.getDragboard().getFiles());
+            event.setDropCompleted(accepted);
+            event.consume();
+        });
+    }
+
+    /** Поставить файлы в очередь загрузки в ТЕКУЩУЮ папку (папка фиксируется сейчас). */
+    private boolean upload(List<File> files) {
+        NodeWithPathDto current = browserViewModel.currentFolderProperty().get();
+        if (current == null) {
+            return false;
+        }
+
+        // Каталоги перетаскиванием не загружаем — только файлы.
+        List<Path> paths = files.stream()
+                .filter(File::isFile)
+                .map(File::toPath)
+                .toList();
+        if (paths.isEmpty()) {
+            return false;
+        }
+
+        context.transferManager().enqueueUpload(current.node().id(), paths, () -> {
+            browserViewModel.refresh();
+            mainViewModel.refreshProfile();
+        });
+        return true;
+    }
+
+    private void downloadSelected() {
+        NodeDto selected = fileTableView.getSelectionModel().getSelectedItem();
+        if (selected == null || selected.type() != NodeType.FILE) {
+            return;
+        }
+
+        FileChooser chooser = new FileChooser();
+        chooser.setTitle("Сохранить файл");
+        chooser.setInitialFileName(selected.name());
+
+        // Диалог сам спросит подтверждение, если файл с выбранным именем уже есть.
+        File target = chooser.showSaveDialog(fileTableView.getScene().getWindow());
+        if (target != null) {
+            // Передаём ПОЛНЫЙ путь целевого файла, а не только его родительскую папку
+            context.transferManager().enqueueDownload(selected, target.toPath());
+        }
+    }
+
+    @FXML
+    public void onClearTransfersClick(ActionEvent event) {
+        context.transferManager().clearCompleted();
     }
 
     // ---------- Таблица ----------
@@ -113,9 +210,14 @@ public class MainController {
         fileTableView.setRowFactory(table -> {
             TableRow<NodeDto> row = new TableRow<>();
             row.setOnMouseClicked(event -> {
-                if (!row.isEmpty() && event.getButton() == MouseButton.PRIMARY && event.getClickCount() == 2
-                        && row.getItem().type() == NodeType.FOLDER) {
+                if (row.isEmpty() || event.getButton() != MouseButton.PRIMARY || event.getClickCount() != 2) {
+                    return;
+                }
+                if (row.getItem().type() == NodeType.FOLDER) {
                     browserViewModel.openFolder(row.getItem().id());
+                } else {
+                    fileTableView.getSelectionModel().select(row.getItem());
+                    downloadSelected();
                 }
             });
             return row;
@@ -142,6 +244,7 @@ public class MainController {
                 if (cell.isEmpty() || cell.getItem() == null || event.getButton() != MouseButton.PRIMARY) {
                     return;
                 }
+                // Клик по стрелке — только раскрыть/свернуть, папку не открываем.
                 Node arrow = cell.getDisclosureNode();
                 if (arrow != null && arrow.getBoundsInParent().contains(event.getX(), event.getY())) {
                     return;
@@ -156,7 +259,7 @@ public class MainController {
                 NodeDto rootFolder = folder.path().isEmpty() ? folder.node() : folder.path().get(0);
                 TreeItem<NodeDto> rootItem = FolderTree.createItem(rootFolder, browserViewModel::loadSubfolders, null);
                 folderTreeView.setRoot(rootItem);
-                rootItem.setExpanded(true); // подгрузит подпапки корня
+                rootItem.setExpanded(true);
             }
         });
     }
@@ -178,6 +281,9 @@ public class MainController {
     // ---------- Контекстное меню ----------
 
     private void setupContextMenu() {
+        MenuItem downloadItem = new MenuItem("Скачать");
+        downloadItem.setOnAction(e -> downloadSelected());
+
         MenuItem createFolderItem = new MenuItem("Новая папка");
         createFolderItem.setOnAction(e -> createFolder());
 
@@ -190,9 +296,12 @@ public class MainController {
         MenuItem deleteItem = new MenuItem("Удалить");
         deleteItem.setOnAction(e -> deleteSelected());
 
-        ContextMenu contextMenu = new ContextMenu(createFolderItem, renameItem, moveItem, deleteItem);
+        ContextMenu contextMenu = new ContextMenu(downloadItem, new SeparatorMenuItem(),
+                createFolderItem, renameItem, moveItem, deleteItem);
         contextMenu.setOnShowing(e -> {
-            boolean nothingSelected = fileTableView.getSelectionModel().isEmpty();
+            NodeDto selected = fileTableView.getSelectionModel().getSelectedItem();
+            boolean nothingSelected = selected == null;
+            downloadItem.setDisable(nothingSelected || selected.type() != NodeType.FILE);
             renameItem.setDisable(nothingSelected);
             moveItem.setDisable(nothingSelected);
             deleteItem.setDisable(nothingSelected);

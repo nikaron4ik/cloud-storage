@@ -10,12 +10,16 @@ import tools.jackson.databind.json.JsonMapper;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.UUID;
+import java.util.concurrent.Flow;
 import java.util.function.LongConsumer;
 
 public class HttpStorageApi implements StorageApi {
@@ -25,6 +29,7 @@ public class HttpStorageApi implements StorageApi {
 
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(CONNECT_TIMEOUT)
+            .version(HttpClient.Version.HTTP_1_1)
             .build();
 
     private final JsonMapper json = JsonMapper.builder()
@@ -73,6 +78,8 @@ public class HttpStorageApi implements StorageApi {
         return send(request("/me").GET(), UserDto.class, true);
     }
 
+    // ---------- Узлы и файлы ----------
+
     @Override
     public NodeDto getRoot() throws ApiException, NetworkException {
         return send(request("/nodes/root").GET(), NodeDto.class, true);
@@ -92,7 +99,7 @@ public class HttpStorageApi implements StorageApi {
             String usedAccessToken = attachAccessToken(builder);
             HttpResponse<String> response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
 
-            if (response.statusCode() == 401 && toApiException(response).getErrorCode() == ErrorCode.AUTH_TOKEN_EXPIRED) {
+            if (response.statusCode() == 401 && toApiException(response.statusCode(), response.body()).getErrorCode() == ErrorCode.AUTH_TOKEN_EXPIRED) {
                 if (!refreshAfterExpired(usedAccessToken)) {
                     throw new ApiException(ErrorCode.AUTH_TOKEN_EXPIRED, "Сессия истекла");
                 }
@@ -102,10 +109,10 @@ public class HttpStorageApi implements StorageApi {
 
             int status = response.statusCode();
             if (status >= 200 && status < 300) {
-                return json.readValue(response.body(), new tools.jackson.core.type.TypeReference<PageDto<NodeDto>>() {
-                });
+                return json.readValue(response.body(), new tools.jackson.core.type.TypeReference<PageDto<NodeDto>>() {});
             }
-            throw toApiException(response);
+            throw toApiException(response.statusCode(), response.body());
+
         } catch (tools.jackson.core.JacksonException e) {
             throw new ApiException(ErrorCode.INTERNAL_ERROR, "Некорректный ответ сервера");
         } catch (IOException e) {
@@ -126,7 +133,6 @@ public class HttpStorageApi implements StorageApi {
         HttpRequest.Builder builder = request("/nodes/" + id)
                 .header("Content-Type", "application/json")
                 .method("PATCH", HttpRequest.BodyPublishers.ofString(json.writeValueAsString(request)));
-
         return send(builder, NodeDto.class, true);
     }
 
@@ -137,12 +143,69 @@ public class HttpStorageApi implements StorageApi {
     }
 
     @Override
-    public NodeDto uploadFile(UUID folderId, String name, Path file, LongConsumer progressListener) {
-        throw new UnsupportedOperationException("T-15");
+    public NodeDto uploadFile(UUID folderId, String name, Path file, LongConsumer progressListener) throws ApiException, NetworkException {
+        String encodedName = URLEncoder.encode(name, StandardCharsets.UTF_8).replace("+", "%20");
+
+        HttpRequest.BodyPublisher filePublisher;
+        try {
+            filePublisher = HttpRequest.BodyPublishers.ofFile(file);
+        } catch (Exception e) {
+            throw new NetworkException("Не удалось открыть файл для чтения", e);
+        }
+
+        HttpRequest.BodyPublisher trackingPublisher = new ProgressBodyPublisher(filePublisher, progressListener);
+
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(baseUrl + ApiPaths.V1 + "/nodes/" + folderId + "/files?name=" + encodedName))
+                .header("Accept", "application/json")
+                .header("Content-Type", "application/octet-stream")
+                .PUT(trackingPublisher);
+
+        return send(builder, NodeDto.class, true);
     }
 
     @Override
-    public InputStream downloadFile(UUID id) { throw new UnsupportedOperationException("T-15"); }
+    public InputStream downloadFile(UUID id) throws ApiException, NetworkException {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(baseUrl + ApiPaths.V1 + "/nodes/" + id + "/content"))
+                .header("Accept", "*/*")
+                .GET();
+
+        try {
+            String usedAccessToken = attachAccessToken(builder);
+            HttpResponse<InputStream> response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
+
+            if (response.statusCode() == 401) {
+                byte[] errorBytes = response.body().readAllBytes();
+                String errorBody = new String(errorBytes, StandardCharsets.UTF_8);
+
+                if (toApiException(response.statusCode(), errorBody).getErrorCode() == ErrorCode.AUTH_TOKEN_EXPIRED) {
+                    if (!refreshAfterExpired(usedAccessToken)) {
+                        throw new ApiException(ErrorCode.AUTH_TOKEN_EXPIRED, "Сессия истекла");
+                    }
+                    attachAccessToken(builder);
+                    response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
+                } else {
+                    throw toApiException(response.statusCode(), errorBody);
+                }
+            }
+
+            int status = response.statusCode();
+            if (status >= 200 && status < 300) {
+                return response.body();
+            }
+
+            byte[] errorBytes = response.body().readAllBytes();
+            String errorBody = new String(errorBytes, StandardCharsets.UTF_8);
+            throw toApiException(status, errorBody);
+
+        } catch (IOException e) {
+            throw new NetworkException("Сервер недоступен", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new NetworkException("Запрос прерван", e);
+        }
+    }
+
+    // ---------- Общая механика ----------
 
     private HttpRequest.Builder request(String path) {
         return HttpRequest.newBuilder(URI.create(baseUrl + ApiPaths.V1 + path))
@@ -165,7 +228,7 @@ public class HttpStorageApi implements StorageApi {
             HttpResponse<String> response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
 
             if (authRequired && response.statusCode() == 401
-                    && toApiException(response).getErrorCode() == ErrorCode.AUTH_TOKEN_EXPIRED) {
+                    && toApiException(response.statusCode(), response.body()).getErrorCode() == ErrorCode.AUTH_TOKEN_EXPIRED) {
                 if (!refreshAfterExpired(usedAccessToken)) {
                     throw new ApiException(ErrorCode.AUTH_TOKEN_EXPIRED, "Сессия истекла");
                 }
@@ -225,13 +288,12 @@ public class HttpStorageApi implements StorageApi {
             }
         }
 
-        throw toApiException(response);
+        throw toApiException(status, response.body());
     }
 
     record ProblemBody(String code, String detail) { }
 
-    private ApiException toApiException(HttpResponse<String> response) {
-        int status = response.statusCode();
+    private ApiException toApiException(int status, String body) {
         ErrorCode code = switch (status) {
             case 400 -> ErrorCode.VALIDATION_FAILED;
             case 401 -> ErrorCode.AUTH_TOKEN_INVALID;
@@ -240,15 +302,66 @@ public class HttpStorageApi implements StorageApi {
         String detail = "Ошибка сервера (" + status + ")";
 
         try {
-            ProblemBody body = json.readValue(response.body(), ProblemBody.class);
-            if (body.code() != null) {
-                code = ErrorCode.valueOf(body.code());
-            }
-            if (body.detail() != null) {
-                detail = body.detail();
+            if (body != null && !body.isBlank()) {
+                ProblemBody pb = json.readValue(body, ProblemBody.class);
+                if (pb.code() != null) {
+                    code = ErrorCode.valueOf(pb.code());
+                }
+                if (pb.detail() != null) {
+                    detail = pb.detail();
+                }
             }
         } catch (RuntimeException ignored) {
+            // Тело не JSON или код, которого клиент не знает, — остаются значения по статусу
         }
         return new ApiException(code, detail);
+    }
+
+    // ---------- Вспомогательный класс для отслеживания прогресса загрузки ----------
+
+    private static class ProgressBodyPublisher implements HttpRequest.BodyPublisher {
+        private final HttpRequest.BodyPublisher delegate;
+        private final LongConsumer progressListener;
+
+        public ProgressBodyPublisher(HttpRequest.BodyPublisher delegate, LongConsumer progressListener) {
+            this.delegate = delegate;
+            this.progressListener = progressListener;
+        }
+
+        @Override
+        public long contentLength() {
+            return delegate.contentLength();
+        }
+
+        @Override
+        public void subscribe(Flow.Subscriber<? super ByteBuffer> subscriber) {
+            delegate.subscribe(new Flow.Subscriber<ByteBuffer>() {
+                private long sent = 0;
+
+                @Override
+                public void onSubscribe(Flow.Subscription subscription) {
+                    subscriber.onSubscribe(subscription);
+                }
+
+                @Override
+                public void onNext(ByteBuffer item) {
+                    sent += item.remaining();
+                    if (progressListener != null) {
+                        progressListener.accept(sent);
+                    }
+                    subscriber.onNext(item);
+                }
+
+                @Override
+                public void onError(Throwable throwable) {
+                    subscriber.onError(throwable);
+                }
+
+                @Override
+                public void onComplete() {
+                    subscriber.onComplete();
+                }
+            });
+        }
     }
 }
