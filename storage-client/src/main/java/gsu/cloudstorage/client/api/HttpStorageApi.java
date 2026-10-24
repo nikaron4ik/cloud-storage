@@ -21,6 +21,7 @@ import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.Flow;
 import java.util.function.LongConsumer;
+import java.util.function.Supplier;
 
 public class HttpStorageApi implements StorageApi {
 
@@ -36,19 +37,25 @@ public class HttpStorageApi implements StorageApi {
             .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
             .build();
 
-    private final String baseUrl;
+    private final Supplier<String> serverUrl;
     private final Session session;
     private final Runnable onSessionExpired;
 
     /**
-     * @param serverUrl        адрес сервера, например http://localhost:8080
+     * @param serverUrl        откуда брать адрес сервера; читается при каждом запросе,
+     *                         поэтому смена адреса в настройках применяется сразу
      * @param session          откуда брать и куда класть токены
      * @param onSessionExpired вызывается, если refresh не удался и нужно снова показать окно входа
      */
-    public HttpStorageApi(String serverUrl, Session session, Runnable onSessionExpired) {
-        this.baseUrl = serverUrl.endsWith("/") ? serverUrl.substring(0, serverUrl.length() - 1) : serverUrl;
+    public HttpStorageApi(Supplier<String> serverUrl, Session session, Runnable onSessionExpired) {
+        this.serverUrl = serverUrl;
         this.session = session;
         this.onSessionExpired = onSessionExpired;
+    }
+
+    private String baseUrl() {
+        String url = serverUrl.get();
+        return url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
     }
 
     // ---------- Аутентификация ----------
@@ -155,7 +162,7 @@ public class HttpStorageApi implements StorageApi {
 
         HttpRequest.BodyPublisher trackingPublisher = new ProgressBodyPublisher(filePublisher, progressListener);
 
-        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(baseUrl + ApiPaths.V1 + "/nodes/" + folderId + "/files?name=" + encodedName))
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(baseUrl() + ApiPaths.V1 + "/nodes/" + folderId + "/files?name=" + encodedName))
                 .header("Accept", "application/json")
                 .header("Content-Type", "application/octet-stream")
                 .PUT(trackingPublisher);
@@ -165,7 +172,7 @@ public class HttpStorageApi implements StorageApi {
 
     @Override
     public InputStream downloadFile(UUID id) throws ApiException, NetworkException {
-        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(baseUrl + ApiPaths.V1 + "/nodes/" + id + "/content"))
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(baseUrl() + ApiPaths.V1 + "/nodes/" + id + "/content"))
                 .header("Accept", "*/*")
                 .GET();
 
@@ -208,7 +215,7 @@ public class HttpStorageApi implements StorageApi {
     // ---------- Общая механика ----------
 
     private HttpRequest.Builder request(String path) {
-        return HttpRequest.newBuilder(URI.create(baseUrl + ApiPaths.V1 + path))
+        return HttpRequest.newBuilder(URI.create(baseUrl() + ApiPaths.V1 + path))
                 .timeout(REQUEST_TIMEOUT)
                 .header("Accept", "application/json");
     }

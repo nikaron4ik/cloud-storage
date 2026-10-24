@@ -353,6 +353,20 @@ public class MainController {
     // ---------- Прочее ----------
 
     @FXML
+    public void onSettingsClick(ActionEvent event) {
+        ServerSettings.ask(context).ifPresent(newUrl -> {
+            boolean confirmed = Dialogs.showConfirmation("Смена сервера",
+                    "Подключиться к " + newUrl + "?",
+                    "Текущая сессия будет завершена, потребуется войти заново.");
+            if (confirmed) {
+                mainViewModel.logout();
+                context.changeServerUrl(newUrl);
+                context.router().showLogin();
+            }
+        });
+    }
+
+    @FXML
     public void onLogoutClick(ActionEvent event) {
         mainViewModel.logout();
         context.router().showLogin();
