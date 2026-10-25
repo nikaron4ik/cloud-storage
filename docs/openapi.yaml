@@ -9,6 +9,48 @@ servers:
 security:
 - BearerAuth: []
 paths:
+  /api/v1/nodes/{folderId}/files:
+    put:
+      tags:
+      - node-controller
+      operationId: uploadFile
+      parameters:
+      - name: folderId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: name
+        in: query
+        required: true
+        schema:
+          type: string
+      responses:
+        "201":
+          description: Created
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/NodeDto"
+  /api/v1/nodes:
+    post:
+      tags:
+      - node-controller
+      operationId: createFolder
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateFolderRequest"
+        required: true
+      responses:
+        "201":
+          description: Created
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/NodeDto"
   /api/v1/auth/register:
     post:
       tags:
@@ -77,6 +119,127 @@ paths:
             '*/*':
               schema:
                 $ref: "#/components/schemas/TokenPair"
+  /api/v1/nodes/{id}:
+    get:
+      tags:
+      - node-controller
+      operationId: get
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/NodeWithPathDto"
+    delete:
+      tags:
+      - node-controller
+      operationId: delete
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "204":
+          description: No Content
+    patch:
+      tags:
+      - node-controller
+      operationId: update
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateNodeRequest"
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/NodeDto"
+  /api/v1/nodes/{id}/content:
+    get:
+      tags:
+      - node-controller
+      operationId: downloadFile
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/StreamingResponseBody"
+  /api/v1/nodes/{id}/children:
+    get:
+      tags:
+      - node-controller
+      operationId: getChildren
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 0
+      - name: size
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 50
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/PageDtoNodeDto"
+  /api/v1/nodes/root:
+    get:
+      tags:
+      - node-controller
+      operationId: getRoot
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/NodeDto"
   /api/v1/me:
     get:
       tags:
@@ -91,6 +254,41 @@ paths:
                 $ref: "#/components/schemas/UserDto"
 components:
   schemas:
+    NodeDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        parentId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        type:
+          type: string
+          enum:
+          - FILE
+          - FOLDER
+        sizeBytes:
+          type: integer
+          format: int64
+        mimeType:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    CreateFolderRequest:
+      type: object
+      properties:
+        parentId:
+          type: string
+          format: uuid
+        name:
+          type: string
     RegisterRequest:
       type: object
       properties:
@@ -137,6 +335,40 @@ components:
       required:
       - email
       - password
+    UpdateNodeRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        parentId:
+          type: string
+          format: uuid
+    NodeWithPathDto:
+      type: object
+      properties:
+        node:
+          $ref: "#/components/schemas/NodeDto"
+        path:
+          type: array
+          items:
+            $ref: "#/components/schemas/NodeDto"
+    StreamingResponseBody: {}
+    PageDtoNodeDto:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/NodeDto"
+        page:
+          type: integer
+          format: int32
+        size:
+          type: integer
+          format: int32
+        total:
+          type: integer
+          format: int64
     UserDto:
       type: object
       properties:
