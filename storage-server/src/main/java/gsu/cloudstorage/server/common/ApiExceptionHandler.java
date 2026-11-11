@@ -26,6 +26,10 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         ErrorCode errorCode = exception.getErrorCode();
         HttpStatus status = HttpStatus.valueOf(errorCode.getHttpStatus());
 
+        if (errorCode == ErrorCode.INTERNAL_ERROR) {
+            log.error("Внутрення ошибка: {}", exception.getMessage(), exception);
+        }
+
         ProblemDetail problemDetail = ProblemDetail.forStatusAndDetail(status, exception.getMessage());
         problemDetail.setProperty("code", errorCode.name());
 

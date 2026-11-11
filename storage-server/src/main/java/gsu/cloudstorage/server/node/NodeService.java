@@ -10,11 +10,15 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.http.InvalidMediaTypeException;
+import org.springframework.http.MediaType;
+import org.springframework.http.MediaTypeFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionSynchronization;
 
+import javax.print.attribute.standard.Media;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
@@ -25,6 +29,10 @@ import java.util.UUID;
 public class NodeService {
 
     private static final String ROOT_NAME = "root";
+
+    public static final int MAX_PAGE_SIZE = 1000;
+
+    private static final String NAME_CONFLICT_MESSAGE = "Элемент с таким именем уже существует в этой папке";
 
     private final NodeRepository nodeRepository;
     private final UserRepository userRepository;
@@ -74,7 +82,10 @@ public class NodeService {
             throw new ConflictException(ErrorCode.NODE_NOT_A_FOLDER, "Узел не является папкой");
         }
 
-        Pageable pageable = PageRequest.of(page, size,
+        int safePage = Math.max(page, 0);
+        int safeSize = Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
+
+        Pageable pageable = PageRequest.of(safePage, safeSize,
                 Sort.by(Sort.Order.desc("type"), Sort.Order.asc("name").ignoreCase()));
 
         Page<Node> childrenPage = nodeRepository.findByOwnerIdAndParentId(ownerId, id, pageable);
@@ -84,7 +95,6 @@ public class NodeService {
                 .toList();
 
         return new PageDto<>(items, childrenPage.getNumber(), childrenPage.getSize(), childrenPage.getTotalElements());
-
     }
 
     @Transactional
@@ -106,7 +116,7 @@ public class NodeService {
 
         User owner = parent.getOwner();
         Node folder = new Node(owner, parent, normalizedName, NodeType.FOLDER);
-        folder = nodeRepository.save(folder);
+        folder = saveOrConflict(folder);
 
         return toDto(folder);
     }
@@ -116,7 +126,7 @@ public class NodeService {
         Node node = findNodeOrThrow(id, ownerId);
 
         if (node.getParent() == null) {
-            throw new ConflictException(ErrorCode.NODE_NAME_CONFLICT, "Нельзя изменять или перемещать корневой каталок");
+            throw new ConflictException(ErrorCode.VALIDATION_FAILED, "Нельзя изменять или перемещать корневой каталок");
         }
 
         Node targetParent = node.getParent();
@@ -134,7 +144,7 @@ public class NodeService {
             }
         }
 
-        if (request.name() != null && !request.name().isBlank()) {
+        if (request.name() != null) {
             targetName = NameValidator.validateAndNormalize(request.name());
         }
 
@@ -148,7 +158,7 @@ public class NodeService {
 
         node.setParent(targetParent);
         node.setName(targetName);
-        node = nodeRepository.save(node);
+        node = saveOrConflict(node);
 
         return toDto(node);
     }
@@ -159,8 +169,8 @@ public class NodeService {
     @Transactional
     public NodeDto uploadFile(UUID ownerId, UUID folderId, String name,
                               InputStream inputStream, long contentLength, String contentType) {
-        if (contentLength <= 0) {
-            throw new LengthRequiredException("Требуется заголовок Content-Length больше 0");
+        if (contentLength < 0) {
+            throw new LengthRequiredException("Требуется заголовок Content-Length");
         }
 
         Node parent = findNodeOrThrow(folderId, ownerId);
@@ -171,7 +181,7 @@ public class NodeService {
         String normalizedName = NameValidator.validateAndNormalize(name);
 
         if (nodeRepository.existsByOwnerIdAndParentIdAndName(ownerId, parent.getId(), normalizedName)) {
-            throw new ConflictException(ErrorCode.NODE_NAME_CONFLICT, "Элемент с таким именем уже существует в папке");
+            throw new ConflictException(ErrorCode.NODE_NAME_CONFLICT, NAME_CONFLICT_MESSAGE);
         }
 
         User user = userRepository.findById(ownerId)
@@ -181,12 +191,10 @@ public class NodeService {
             throw new QuotaExceededException("Превышена дисковая квота пользователя");
         }
 
-        String mimeType = (contentType != null && !contentType.isBlank()) ? contentType : "application/octet-stream";
-
         Node fileNode = new Node(user, parent, normalizedName, NodeType.FILE);
         fileNode.setSizeBytes(contentLength);
-        fileNode.setMimeType(mimeType);
-        fileNode = nodeRepository.saveAndFlush(fileNode);
+        fileNode.setMimeType(resolveMimeType(normalizedName, contentType));
+        fileNode = saveOrConflict(fileNode);
 
         UUID fileId = fileNode.getId();
 
@@ -209,7 +217,9 @@ public class NodeService {
             }
         });
 
-        userRepository.updateUsedBytes(ownerId, contentLength);
+        if (userRepository.addUsedBytesWithinQuota(ownerId, contentLength) == 0) {
+            throw new QuotaExceededException("Превышена дисковая квота пользователя");
+        }
 
         return toDto(fileNode);
     }
@@ -221,14 +231,14 @@ public class NodeService {
     public DownloadFileResult download(UUID id, UUID ownerId) {
         Node node = findNodeOrThrow(id, ownerId);
         if (!node.isFile()) {
-            throw new ConflictException(ErrorCode.NODE_NOT_A_FOLDER, "Узел не является файлом");
+            throw new ConflictException(ErrorCode.VALIDATION_FAILED, "Скачать можно файл, а не папку");
         }
 
         try {
             InputStream stream = fileStorageService.openStream(node.getId());
             return new DownloadFileResult(
                     node.getName(),
-                    node.getMimeType() != null ? node.getMimeType() :"application/octet-stream",
+                    node.getMimeType() != null ? node.getMimeType() : MediaType.APPLICATION_OCTET_STREAM_VALUE,
                     node.getSizeBytes(),
                     stream
             );
@@ -245,7 +255,7 @@ public class NodeService {
         Node node = findNodeOrThrow(id, ownerId);
 
         if (node.getParent() == null) {
-            throw new ConflictException(ErrorCode.NODE_NAME_CONFLICT, "Нельзя удалить корневую папку");
+            throw new ConflictException(ErrorCode.VALIDATION_FAILED, "Нельзя удалить корневую папку");
         }
 
         List<UUID> subtreeIds = nodeRepository.findSubtreeIds(id, ownerId);
@@ -282,6 +292,33 @@ public class NodeService {
     private Node findNodeOrThrow(UUID id, UUID ownerId) {
         return nodeRepository.findByIdAndOwnerId(id, ownerId)
                 .orElseThrow(() -> new NotFoundException(ErrorCode.NODE_NOT_FOUND, "Узел не найден"));
+    }
+
+    private Node saveOrConflict(Node node) {
+        try {
+            return nodeRepository.saveAndFlush(node);
+        } catch (DataIntegrityViolationException exception) {
+            throw new ConflictException(ErrorCode.NODE_NAME_CONFLICT, NAME_CONFLICT_MESSAGE);
+        }
+    }
+
+    private static String resolveMimeType(String fileName, String contentType) {
+        if (contentType != null && !contentType.isBlank()) {
+            try {
+                MediaType parsed = MediaType.parseMediaType(contentType);
+                if (!MediaType.APPLICATION_OCTET_STREAM.equalsTypeAndSubtype(parsed)) {
+                    String value = parsed.toString();
+                    if (value.length() <= 255) {
+                        return value;
+                    }
+                }
+            } catch (InvalidMediaTypeException ignored) {
+                // мусор в заголовке
+            }
+        }
+        return MediaTypeFactory.getMediaType(fileName)
+                .map(MediaType::toString)
+                .orElse(MediaType.APPLICATION_OCTET_STREAM_VALUE);
     }
 
     private NodeDto createRoot(UUID ownerId) {

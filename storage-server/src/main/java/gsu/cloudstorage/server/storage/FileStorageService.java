@@ -51,7 +51,7 @@ public class FileStorageService {
                      BUFFER_SIZE)) {
             byte[] buffer = new byte[BUFFER_SIZE];
             int bytesRead;
-            while((bytesRead = in.read(buffer)) != -1) {
+            while((bytesRead = readFromClient(in, buffer)) != -1) {
                 out.write(buffer, 0, bytesRead);
                 written += bytesRead;
                 if (written > expectedSize) {
@@ -111,6 +111,14 @@ public class FileStorageService {
         String sub1 = cleanId.substring(0, 2);
         String sub2 = cleanId.substring(2, 4);
         return rootDir.resolve(sub1).resolve(sub2).resolve(fileId.toString());
+    }
+
+    private static int readFromClient(InputStream in, byte[] buffer) {
+        try {
+            return in.read(buffer);
+        } catch (IOException exception) {
+            throw new UploadIncompleteException("Соединение с сервером прервано: " + exception.getMessage());
+        }
     }
 
     private void deleteQuietly(Path path) {

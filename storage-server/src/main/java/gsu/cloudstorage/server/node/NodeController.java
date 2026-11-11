@@ -75,8 +75,8 @@ public class NodeController {
                               HttpServletRequest request,
                               @AuthenticationPrincipal UUID userId) throws IOException {
         long contentLength = request.getContentLengthLong();
-        if (contentLength <= 0) {
-            throw new LengthRequiredException("Требуется заголовок Content-Length больше 0");
+        if (contentLength < 0) {
+            throw new LengthRequiredException("Требуется заголовок Content-Length");
         }
 
         return nodeService.uploadFile(
