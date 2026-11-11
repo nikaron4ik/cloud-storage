@@ -10,6 +10,15 @@ public class Main extends Application {
     @Override
     public void start(Stage primaryStage) {
         context = new AppContext(primaryStage);
+
+        primaryStage.setOnCloseRequest(event -> {
+            if (context.transferManager().hasActive()
+                    && !gsu.cloudstorage.client.util.Dialogs.showConfirmation("Выход",
+                    "Есть незавершённые передачи", "Закрыть приложение и отменить их?")) {
+                event.consume();
+            }
+        });
+
         context.router().showLogin();
     }
 

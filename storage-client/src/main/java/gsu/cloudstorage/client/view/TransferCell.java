@@ -1,6 +1,7 @@
 package gsu.cloudstorage.client.view;
 
 import gsu.cloudstorage.client.transfer.TransferItem;
+import javafx.beans.value.ChangeListener;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
@@ -13,7 +14,8 @@ import java.util.function.Consumer;
 
 /**
  * Ячейка списка передач.
- * Привязки устанавливаются только к текущему элементу и снимаются при его смене.
+ * Привязки и слушатель устанавливаются только к текущему элементу и снимаются при его смене:
+ * ListView переиспользует ячейки, и слушатель прежнего элемента не должен менять кнопку нового.
  */
 public class TransferCell extends ListCell<TransferItem> {
 
@@ -24,6 +26,15 @@ public class TransferCell extends ListCell<TransferItem> {
     private final HBox layout;
 
     private final Consumer<TransferItem> onRemove;
+
+    /** Элемент, к которому сейчас подключён finishedListener. */
+    private TransferItem boundItem;
+
+    private final ChangeListener<Boolean> finishedListener = (obs, wasFinished, isFinished) -> {
+        if (boundItem != null) {
+            updateButtonAndOpacity(boundItem);
+        }
+    };
 
     public TransferCell(Consumer<TransferItem> onRemove) {
         this.onRemove = onRemove;
@@ -39,23 +50,28 @@ public class TransferCell extends ListCell<TransferItem> {
     protected void updateItem(TransferItem item, boolean empty) {
         super.updateItem(item, empty);
 
+        if (boundItem != null) {
+            boundItem.finishedProperty().removeListener(finishedListener);
+            boundItem = null;
+        }
         progressBar.progressProperty().unbind();
         statusLabel.textProperty().unbind();
         actionButton.setOnAction(null);
 
         if (empty || item == null) {
             setGraphic(null);
-        } else {
-            nameLabel.setText(item.getDirection().getLabel() + " " + item.getFileName());
-            progressBar.progressProperty().bind(item.progressProperty());
-            statusLabel.textProperty().bind(item.statusTextProperty());
-
-            updateButtonAndOpacity(item);
-
-            item.finishedProperty().addListener((obs, oldVal, newVal) -> updateButtonAndOpacity(item));
-
-            setGraphic(layout);
+            return;
         }
+
+        nameLabel.setText(item.getDirection().getLabel() + " " + item.getFileName());
+        progressBar.progressProperty().bind(item.progressProperty());
+        statusLabel.textProperty().bind(item.statusTextProperty());
+
+        boundItem = item;
+        item.finishedProperty().addListener(finishedListener);
+        updateButtonAndOpacity(item);
+
+        setGraphic(layout);
     }
 
     private void updateButtonAndOpacity(TransferItem item) {

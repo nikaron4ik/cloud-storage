@@ -34,9 +34,21 @@ public class ClientConfig {
         this.serverUrl = loadServerUrl();
     }
 
-    /** Файл в домашней папке пользователя: C:\Users\<имя>\.cloudstorage\config.properties */
+    /**
+     * Папка настроек клиента: по умолчанию C:\Users\<имя>\.cloudstorage.
+     * Второй клиент на том же компьютере запускать с VM-опцией -Dcloud.home=C:\cloud-client-2
+     */
+    public static Path homeDir() {
+        String custom = System.getProperty("cloud.home");
+        if (custom != null && !custom.isBlank()) {
+            return Path.of(custom);
+        }
+        return Path.of(System.getProperty("user.home"), ".cloudstorage");
+    }
+
+    /** Файл настроек в папке клиента (см. {@link #homeDir()}). */
     public static ClientConfig inUserHome() {
-        return new ClientConfig(Path.of(System.getProperty("user.home"), ".cloudstorage", "config.properties"));
+        return new ClientConfig(homeDir().resolve("config.properties"));
     }
 
     public String getServerUrl() {

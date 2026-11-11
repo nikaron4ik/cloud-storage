@@ -20,7 +20,7 @@ public class DownloadTask extends Task<Path> {
     public DownloadTask(StorageApi api, UUID nodeId, long totalBytes, Path targetFile) {
         this.api = api;
         this.nodeId = nodeId;
-        this.totalBytes = totalBytes;
+        this.totalBytes = Math.max(totalBytes, 1);
         this.targetFile = targetFile;
     }
 

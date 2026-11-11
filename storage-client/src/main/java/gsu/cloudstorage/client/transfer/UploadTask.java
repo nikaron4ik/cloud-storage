@@ -30,12 +30,16 @@ public class UploadTask extends Task<NodeDto> {
     @Override
     protected NodeDto call() throws Exception {
         long totalBytes = Files.size(file);
-        updateProgress(0, totalBytes);
+        // Для пустого файла 0/0 даёт «неопределённый» прогресс, и полоса бегает вечно.
+        long progressMax = Math.max(totalBytes, 1);
+        updateProgress(0, progressMax);
         updateMessage("Подключение...");
 
-        return api.uploadFile(folderId, file.getFileName().toString(), file, sentBytes -> {
-            updateProgress(sentBytes, totalBytes);
+        NodeDto uploaded = api.uploadFile(folderId, file.getFileName().toString(), file, sentBytes -> {
+            updateProgress(sentBytes, progressMax);
             updateMessage("Загрузка...");
         });
+        updateProgress(progressMax, progressMax);
+        return uploaded;
     }
 }

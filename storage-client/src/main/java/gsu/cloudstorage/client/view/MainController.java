@@ -3,6 +3,7 @@ package gsu.cloudstorage.client.view;
 import gsu.cloudstorage.api.dto.NodeDto;
 import gsu.cloudstorage.api.dto.NodeType;
 import gsu.cloudstorage.api.dto.NodeWithPathDto;
+import gsu.cloudstorage.api.dto.UserDto;
 import gsu.cloudstorage.client.app.AppContext;
 import gsu.cloudstorage.client.transfer.TransferItem;
 import gsu.cloudstorage.client.util.Dialogs;
@@ -33,6 +34,8 @@ import javafx.scene.input.TransferMode;
 import javafx.stage.FileChooser;
 
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -134,6 +137,32 @@ public class MainController {
         });
     }
 
+    /**
+     * Предварительная проверка по последним известным цифрам квоты — чтобы не начинать заведомо
+     * обречённую загрузку. Окончательно решает сервер: параллельные загрузки здесь не учтены.
+     */
+    private boolean fitsInQuota(List<Path> paths) {
+        UserDto user = context.session().getUser();
+        if (user == null) {
+            return true; // не знаем — пусть решает сервер
+        }
+        long free = Math.max(user.quotaBytes() - user.usedBytes(), 0);
+        long total = 0;
+        for (Path path : paths) {
+            try {
+                total += Files.size(path);
+            } catch (IOException ignored) {
+                // файл недоступен — его ошибку покажет сама задача загрузки
+            }
+        }
+        if (total <= free) {
+            return true;
+        }
+        Dialogs.showError("Загрузка", "Недостаточно места в хранилище",
+                "Выбрано " + SizeFormat.format(total) + ", свободно " + SizeFormat.format(free) + ".");
+        return false;
+    }
+
     /** Поставить файлы в очередь загрузки в ТЕКУЩУЮ папку (папка фиксируется сейчас). */
     private boolean upload(List<File> files) {
         NodeWithPathDto current = browserViewModel.currentFolderProperty().get();
@@ -147,6 +176,10 @@ public class MainController {
                 .map(File::toPath)
                 .toList();
         if (paths.isEmpty()) {
+            return false;
+        }
+
+        if (!fitsInQuota(paths)) {
             return false;
         }
 

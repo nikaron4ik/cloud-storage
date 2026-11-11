@@ -1,11 +1,15 @@
 package gsu.cloudstorage.client.util;
 
 /**
- * Правила имени файла или папки — те же, что проверяет сервер (ErrorCode.NODE_NAME_INVALID).
+ * Правила имени файла или папки — те же, что проверяет сервер (NameValidator, ErrorCode.NODE_NAME_INVALID).
+ * Если правила на сервере поменяются — поменять и здесь, и текст в ErrorMessages.
  */
 public final class NodeNameRules {
 
     public static final int MAX_LENGTH = 255;
+
+    /** Совпадает с FORBIDDEN_CHARS в NameValidator на сервере (кроме управляющих — они проверяются отдельно). */
+    public static final String FORBIDDEN_CHARS = "/\\:*?\"<>|";
 
     private NodeNameRules() {
     }
@@ -23,8 +27,8 @@ public final class NodeNameRules {
             return "Имя не может быть «.» или «..»";
         }
         for (char c : trimmed.toCharArray()) {
-            if (c == '/' || c == '\\') {
-                return "Имя не может содержать символы / и \\";
+            if (FORBIDDEN_CHARS.indexOf(c) >= 0) {
+                return "Имя не может содержать символы / \\ : * ? \" < > |";
             }
             if (Character.isISOControl(c)) {
                 return "Имя содержит недопустимые символы";
