@@ -1,6 +1,8 @@
 package gsu.cloudstorage.client.transfer;
 
 import gsu.cloudstorage.api.dto.NodeDto;
+import gsu.cloudstorage.client.api.ApiException;
+import gsu.cloudstorage.client.api.NetworkException;
 import gsu.cloudstorage.client.api.StorageApi;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
@@ -57,12 +59,31 @@ public class TransferManager {
     private void submit(TransferItem item) {
         item.getTask().setOnFailed(e -> {
             Throwable error = item.getTask().getException();
-            if (error != null) {
+            if (error instanceof ApiException || error instanceof NetworkException) {
+                // Ожидаемая ошибка (квота, конфликт имени, нет сети) — пользователь уже видит её в списке.
+                // Стектрейс не нужен: T-17 требует чистой консоли в штатном сценарии.
+                System.err.println("Передача «" + item.getFileName() + "» не удалась: " + error.getMessage());
+            } else if (error != null) {
                 error.printStackTrace();
             }
         });
         transfers.add(item);
         executor.execute(item.getTask());
+    }
+
+    /** Есть ли передачи, которые ещё не завершились (в очереди или выполняются). */
+    public boolean hasActive() {
+        return transfers.stream().anyMatch(item -> !item.isFinished());
+    }
+
+    /**
+     * Отменить всё незавершённое и очистить список.
+     * Вызывается при выходе, смене сервера и истечении сессии. Только из FX-потока.
+     * Задачи, ещё стоящие в очереди исполнителя, после отмены просто не запустятся.
+     */
+    public void cancelAll() {
+        List.copyOf(transfers).forEach(TransferItem::cancel);
+        transfers.clear();
     }
 
     public void clearCompleted() {

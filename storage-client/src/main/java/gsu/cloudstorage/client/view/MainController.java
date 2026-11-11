@@ -357,8 +357,9 @@ public class MainController {
         ServerSettings.ask(context).ifPresent(newUrl -> {
             boolean confirmed = Dialogs.showConfirmation("Смена сервера",
                     "Подключиться к " + newUrl + "?",
-                    "Текущая сессия будет завершена, потребуется войти заново.");
+                    "Текущая сессия будет завершена, незавершённые передачи отменены, потребуется войти заново.");
             if (confirmed) {
+                context.transferManager().cancelAll();
                 mainViewModel.logout();
                 context.changeServerUrl(newUrl);
                 context.router().showLogin();
@@ -368,6 +369,12 @@ public class MainController {
 
     @FXML
     public void onLogoutClick(ActionEvent event) {
+        if (context.transferManager().hasActive()
+                && !Dialogs.showConfirmation("Выход", "Есть незавершённые передачи",
+                "Они будут отменены. Выйти?")) {
+            return;
+        }
+        context.transferManager().cancelAll();
         mainViewModel.logout();
         context.router().showLogin();
     }
