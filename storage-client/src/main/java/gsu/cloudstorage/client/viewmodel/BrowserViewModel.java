@@ -1,11 +1,6 @@
 package gsu.cloudstorage.client.viewmodel;
 
-import gsu.cloudstorage.api.dto.CreateFolderRequest;
-import gsu.cloudstorage.api.dto.NodeDto;
-import gsu.cloudstorage.api.dto.NodeType;
-import gsu.cloudstorage.api.dto.NodeWithPathDto;
-import gsu.cloudstorage.api.dto.PageDto;
-import gsu.cloudstorage.api.dto.UpdateNodeRequest;
+import gsu.cloudstorage.api.dto.*;
 import gsu.cloudstorage.client.api.ApiException;
 import gsu.cloudstorage.client.api.NetworkException;
 import gsu.cloudstorage.client.api.StorageApi;
@@ -101,6 +96,12 @@ public class BrowserViewModel {
                 });
             } catch (ApiException e) {
                 fail(ErrorMessages.toUserMessage(e.getErrorCode()));
+                if (e.getErrorCode() == ErrorCode.NODE_NOT_FOUND) {
+                    ui.execute(() -> {
+                        structureVersion.set(structureVersion.get() + 1);
+                        loadRoot();
+                    });
+                }
             } catch (NetworkException e) {
                 fail(e.getMessage());
             } catch (RuntimeException e) {

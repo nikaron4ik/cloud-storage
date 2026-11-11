@@ -48,7 +48,7 @@ public final class AppContext {
             this.api = new FakeStorageApi();
         } else {
             this.api = new HttpStorageApi(config::getServerUrl, session,
-                    () -> Platform.runLater(router::showLogin));
+                    () -> Platform.runLater(this::onSessionExpired));
         }
 
         this.transferManager = new TransferManager(this.api);
@@ -70,6 +70,12 @@ public final class AppContext {
     public void changeServerUrl(String newUrl) {
         config.setServerUrl(newUrl);
         sessionStore.clear();
+    }
+
+    /** Refresh-токен отклонён сервером: отменить передачи этого пользователя и вернуться ко входу. */
+    private void onSessionExpired() {
+        transferManager.cancelAll();
+        router.showLogin();
     }
 
     public void shutdown() {

@@ -33,7 +33,7 @@ public class SessionStore {
 
     /** Файл в домашней папке пользователя. Для фейкового сервера — отдельный файл, чтобы не путать токены. */
     public static SessionStore inUserHome(String fileName) {
-        return new SessionStore(Path.of(System.getProperty("user.home"), ".cloudstorage", fileName));
+        return new SessionStore(ClientConfig.homeDir().resolve(fileName));
     }
 
     public synchronized Optional<SavedSession> load() {
