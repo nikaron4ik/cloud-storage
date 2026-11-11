@@ -1,6 +1,6 @@
 # Облачное файловое хранилище на Java — архитектура
 
-**Версия:** 0.2 (решения утверждены, документ рабочий)
+**Версия:** 0.3 (решения утверждены, документ рабочий)
 
 Этот файл — единственный источник правды по архитектуре проекта. Он лежит в репозитории в `docs/ARCHITECTURE.md`, его читают оба участника, его же (нужный раздел плюс код нужного пакета) отправляют нейросети, когда просят помощи. Любое изменение архитектурного решения делается правкой этого файла и строкой в разделе 15 «История версий». Если код и документ разошлись — прав документ, код исправляется.
 
@@ -90,7 +90,7 @@ cloud-storage/
 ├── pom.xml                      # родительский POM: версии зависимостей, список модулей
 ├── README.md                    # как собрать и запустить, ссылка на docs/ARCHITECTURE.md
 ├── .gitignore                   # target/, .idea/, *.iml, deploy/.env, deploy/data/
-├── storage-api/                 # общие DTO и ErrorCode — чистая Java, без Spring и без JavaFX
+├── storage-api/                 # общие DTO и ErrorCode — без Spring и JavaFX; из зависимостей только jakarta.validation-api
 ├── storage-server/              # Spring Boot
 ├── storage-client/              # JavaFX
 ├── deploy/
@@ -259,7 +259,7 @@ public class FileStorageService {
 | `POST /api/v1/auth/register` | регистрация | `RegisterRequest` → `TokenPair` | — |
 | `POST /api/v1/auth/login` | вход | `LoginRequest` → `TokenPair` | — |
 | `POST /api/v1/auth/refresh` | новая пара токенов; старый refresh отзывается | `RefreshRequest` → `TokenPair` | — |
-| `POST /api/v1/auth/logout` | отзыв refresh-токена | `RefreshRequest` → `204` | JWT |
+| `POST /api/v1/auth/logout` | отзыв refresh-токена (работает и с истёкшим access-токеном) | `RefreshRequest` → `204` | — |
 | `GET /api/v1/me` | профиль, квота, занято | → `UserDto` | JWT |
 | `GET /api/v1/nodes/root` | корневая папка (создаётся при первом вызове) | → `NodeDto` | JWT |
 | `GET /api/v1/nodes/{id}` | узел и путь до корня | → `NodeWithPathDto` | JWT |
@@ -321,7 +321,7 @@ edu.cloudstorage.client
 ### 7.2. Правила, которые нельзя нарушать
 
 - `StorageApi` — интерфейс с методом на каждый эндпоинт из раздела 6. `HttpStorageApi` — реальная реализация, `FakeStorageApi` — in-memory реализация для разработки UI до готовности сервера и для тестов ViewModel.
-- Любой вызов `StorageApi` — только в фоновом потоке: `javafx.concurrent.Task` на `ExecutorService` из `AppContext`. Никогда в FX-потоке.
+- Любой вызов `StorageApi` — только в фоновом потоке. ViewModel получает через конструктор два `Executor`: фоновый (пул из `AppContext`) и UI (`Platform::runLater`). В тестах оба — `Runnable::run`, поэтому ViewModel тестируется без запуска JavaFX. Передачи файлов (T-15) — на `javafx.concurrent.Task`.
 - UI обновляется только из FX-потока: через свойства `Task` (`progress`, `message`, `value`, `onSucceeded`, `onFailed`) либо `Platform.runLater`.
 - `ViewModel` не импортирует `javafx.scene.*` — только `javafx.beans.property.*` и `javafx.collections.*`. Поэтому ViewModel тестируется обычным JUnit без окон.
 - Контроллер FXML не вызывает `StorageApi` — только ViewModel. Контроллер = биндинги и обработчики событий.
@@ -782,3 +782,4 @@ docker compose down                # добавить -v, чтобы удали�
 |---|---|---|
 | 0.1 | 2026-09-12 | Первый черновик. |
 | 0.2 | 2026-09-13 | Утверждены все решения: Maven, JDK 21, FXML, GitHub. Убрана корзина — удаление физическое. Убран `BlobStorage` и таблица `blobs` — файлы лежат в каталоге сервера, диск обслуживает один класс `FileStorageService`. Добавлен раздел про TLS с объяснением, когда он нужен. Целевое развёртывание — отдельный ноутбук с доступом через Tailscale. План переписан по задачам T-00…T-24 с параллельными дорожками. Убрано всё про контекст для ИИ-ассистента. Соглашения приведены к `main` ← `dev`. |
+| 0.3 | 2026-10-04 | По итогам ревью M0: `storage-api` может зависеть от `jakarta.validation-api`; logout не требует JWT; ViewModel получают исполнители через конструктор; соглашение о коммитах приведено к практике. |

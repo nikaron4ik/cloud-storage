@@ -1,2 +1,29 @@
 server:
   port: 8080
+
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/storage
+    username: storage
+    password: ${POSTGRES_PASSWORD:postgres}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    try-it-out-enabled: true
+
+storage:
+  root: ${STORAGE_ROOT:/data/files}
+  temp: ${STORAGE_TEMP:/data/tmp}
+  jwt:
+    # Только для локальной разработки. В Docker перекрывается STORAGE_JWT_SECRET.
+    secret: c3VwZXItc2VjcmV0LWtleS1mb3ItbG9jYWwtZGV2ZWxvcG1lbnQtb25seS1kby1ub3QtdXNl
+  default-quota-bytes: 5368709120

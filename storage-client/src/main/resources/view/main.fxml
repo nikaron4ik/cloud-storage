@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<?import javafx.geometry.Insets?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+
+<HBox xmlns="http://javafx.com/javafx/21"
+      xmlns:fx="http://javafx.com/fxml/1"
+      fx:controller="gsu.cloudstorage.client.view.MainController"
+      prefHeight="600.0" prefWidth="900.0">
+
+    <!-- Боковая панель: фиксированная ширина, не сжимается -->
+    <VBox prefWidth="250.0" minWidth="250.0" maxWidth="250.0"
+          style="-fx-background-color: #2b3240;" spacing="20.0" HBox.hgrow="NEVER">
+        <padding>
+            <Insets top="20" right="15" bottom="20" left="15"/>
+        </padding>
+
+        <Label text="☁ CloudDrive" textFill="WHITE" style="-fx-font-size: 20px; -fx-font-weight: bold;"/>
+
+        <HBox spacing="10.0" alignment="CENTER_LEFT">
+            <Region prefHeight="36.0" prefWidth="36.0" minWidth="36.0"
+                    style="-fx-background-color: #8fa1b3; -fx-background-radius: 18;"/>
+            <VBox alignment="CENTER_LEFT" minWidth="0">
+                <Label fx:id="userNameLabel" textFill="WHITE" minWidth="0"
+                       style="-fx-font-weight: bold; -fx-font-size: 14px;"/>
+                <Label fx:id="userEmailLabel" textFill="#a0aabf" minWidth="0"
+                       style="-fx-font-size: 11px;"/>
+            </VBox>
+        </HBox>
+
+        <TreeView fx:id="folderTreeView" VBox.vgrow="ALWAYS" maxHeight="Infinity"
+                  style="-fx-background-color: #2b3240; -fx-control-inner-background: #2b3240; -fx-border-color: #2b3240;"/>
+
+        <VBox spacing="8.0" style="-fx-padding: 10 0 0 0;" VBox.vgrow="NEVER">
+            <Label text="Использовано" textFill="#a0aabf" style="-fx-font-size: 12px;"/>
+            <Label fx:id="quotaLabel" textFill="WHITE" style="-fx-font-size: 12px;"/>
+
+            <ProgressBar fx:id="quotaProgressBar"
+                         maxWidth="Infinity"
+                         minHeight="16.0"
+                         prefHeight="16.0"
+                         style="-fx-accent: #0cb3e8;" />
+
+            <Button text="Выйти" onAction="#onLogoutClick" prefWidth="220.0"
+                    style="-fx-background-color: #ff3b30; -fx-text-fill: white; -fx-background-radius: 5; -fx-padding: 8; -fx-font-weight: bold; -fx-cursor: hand;" />
+        </VBox>
+    </VBox>
+
+    <!-- Основная область: minWidth="0" — может сужаться, не выдавливая боковую панель -->
+    <VBox HBox.hgrow="ALWAYS" minWidth="0" style="-fx-background-color: #f4f5f7;">
+
+        <!-- Строка 1: заголовок и кнопки -->
+        <HBox alignment="CENTER_LEFT" spacing="15.0" style="-fx-padding: 20 25 6 25;">
+            <Label text="Мои файлы" minWidth="-Infinity"
+                   style="-fx-font-size: 22px; -fx-font-weight: bold; -fx-text-fill: #1c1c1e;"/>
+            <Region HBox.hgrow="ALWAYS" minWidth="0"/>
+            <Button fx:id="uploadButton" text="+ Загрузить" onAction="#onUploadClick" minWidth="-Infinity"
+                    style="-fx-background-color: #0cb3e8; -fx-text-fill: white; -fx-background-radius: 5; -fx-padding: 8 15; -fx-font-weight: bold; -fx-cursor: hand;"/>
+            <TextField promptText="Поиск (появится в v1)" disable="true" prefWidth="220.0" minWidth="120.0"
+                       style="-fx-background-radius: 5; -fx-padding: 8; -fx-border-color: #e5e5ea; -fx-border-radius: 5; -fx-background-color: white;"/>
+            <Button text="⚙" onAction="#onSettingsClick" minWidth="-Infinity"
+                    style="-fx-background-color: transparent; -fx-font-size: 18px; -fx-text-fill: #8e8e93; -fx-cursor: hand;"/>
+        </HBox>
+
+        <!-- Строка 2: путь -->
+        <Label fx:id="pathLabel" text="CloudDrive"
+               minWidth="0" maxWidth="Infinity"
+               textOverrun="LEADING_ELLIPSIS"
+               style="-fx-font-size: 14px; -fx-text-fill: #6e6e73; -fx-padding: 0 25 12 25;"/>
+
+        <!-- Таблица файлов -->
+        <TableView fx:id="fileTableView" VBox.vgrow="ALWAYS" minWidth="0"
+                   style="-fx-border-color: transparent; -fx-background-color: transparent; -fx-padding: 0 25 0 25;">
+            <placeholder>
+                <Label text="Папка пуста. Правый клик → «Новая папка»" textFill="#8e8e93"/>
+            </placeholder>
+            <columns>
+                <TableColumn text="Имя" prefWidth="290.0"/>
+                <TableColumn text="Дата изменения" prefWidth="130.0"/>
+                <TableColumn text="Размер" prefWidth="90.0"/>
+                <TableColumn text="Тип" prefWidth="100.0"/>
+            </columns>
+        </TableView>
+
+        <!-- Панель передач -->
+        <VBox style="-fx-padding: 10 25 25 25;">
+            <HBox alignment="CENTER_LEFT">
+                <Label text="Передачи" style="-fx-font-size: 14px; -fx-font-weight: bold; -fx-text-fill: #1c1c1e; -fx-padding: 0 0 5 0;"/>
+                <Region HBox.hgrow="ALWAYS"/>
+                <Button text="Очистить завершённые" onAction="#onClearTransfersClick"
+                        style="-fx-background-color: transparent; -fx-text-fill: #0cb3e8; -fx-cursor: hand; -fx-padding: 0;"/>
+            </HBox>
+            <ListView fx:id="transfersListView" prefHeight="120.0"
+                      style="-fx-background-radius: 5; -fx-border-color: #e5e5ea; -fx-border-radius: 5; -fx-background-color: white;"/>
+        </VBox>
+
+    </VBox>
+
+</HBox>
