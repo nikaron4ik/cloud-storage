@@ -13,9 +13,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpRequest;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
 import java.nio.charset.StandardCharsets;
@@ -45,6 +47,9 @@ public class FileIntegrationTest extends BaseIntegrationTest {
 
     @Autowired
     private FileStorageService fileStorageService;
+
+    @Autowired
+    private TransactionTemplate transactionTemplate;
 
     private String userToken;
     private UUID userRootId;
@@ -193,6 +198,62 @@ public class FileIntegrationTest extends BaseIntegrationTest {
         long usedAfterDelete = userRepository.findById(userId).orElseThrow().getUsedBytes();
         assertEquals(0, usedAfterDelete, "Квота должна быть полностью возвращена");
     }
+
+    @Test
+    @DisplayName("Квота: условное увеличение used_bytes не позволяет выйти за лимит")
+    void quotaGuardDoesNotAllowExceedingLimit() {
+        User user = userRepository.findById(userId).orElseThrow();
+        user.setQuotaBytes(100L);
+        userRepository.save(user);
+
+        Integer first = transactionTemplate.execute(status -> userRepository.addUsedBytesWithinQuota(userId, 60));
+        Integer second = transactionTemplate.execute(status -> userRepository.addUsedBytesWithinQuota(userId, 60));
+
+        assertEquals(1, first, "Первые 60 байт помещаются в квоту 100");
+        assertEquals(0, second, "Вторые 60 байт не помещаются в квоту");
+        assertEquals(60, userRepository.findById(userId).orElseThrow().getUsedBytes());
+    }
+
+    @Test
+    @DisplayName("Пустой файл (0 байт) загружается и появляется на диске")
+    void shouldUploadEmptyFile() throws Exception {
+        String body = mockMvc.perform(put(ApiPaths.V1 + "/nodes/" + userRootId + "/files")
+                    .param("name", "empty.txt")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)
+                    .content(MediaType.APPLICATION_OCTET_STREAM_VALUE)
+                    .content(new byte[0]))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.sizeBytes").value(0))
+                .andReturn().getResponse().getContentAsString();
+
+        NodeDto node = objectMapper.readValue(body, NodeDto.class);
+        assertTrue(fileStorageService.exists(node.id()), "Пустой файл должен быть создан на диске");
+    }
+
+    @Test
+    @DisplayName("MIME-тип определяется по расширению, если клиент прислал octet-stream")
+    void mimeTypeIsGuessedFromFileName() throws Exception {
+        mockMvc.perform(put(ApiPaths.V1 + "/nodes/" + userRootId + "/files")
+                        .param("name", "photo.png")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_OCTET_STREAM_VALUE)
+                        .content(new byte[]{1, 2, 3}))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.mimeType").value("image/png"));
+    }
+
+    @Test
+    @DisplayName("Пагинация: некорректные page и size не приводят к 500 ошибке")
+    void childrenWithBadPagingParamsAreClamped() throws Exception {
+        mockMvc.perform(get(ApiPaths.V1 + "/nodes/" + userRootId + "/children")
+                        .param("page", "-1")
+                        .param("size", "0")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.page").value(0))
+                .andExpect(jsonPath("$.size").value(1));
+    }
+
 
     private NodeDto uploadFileToFolder(UUID folderId, String name, byte[] data) throws Exception {
         String resp = mockMvc.perform(put(ApiPaths.V1 + "/nodes/" + folderId + "/files")
