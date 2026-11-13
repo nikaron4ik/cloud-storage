@@ -51,7 +51,7 @@ public final class AppContext {
                     () -> Platform.runLater(this::onSessionExpired));
         }
 
-        this.transferManager = new TransferManager(this.api);
+        this.transferManager = new TransferManager(this.api, config);
     }
 
     public ClientConfig config() { return config; }

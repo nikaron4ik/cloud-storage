@@ -411,4 +411,12 @@ public class MainController {
         mainViewModel.logout();
         context.router().showLogin();
     }
+
+    @FXML
+    public void onMusicSettingsClick(ActionEvent event) {
+        MusicSettings.ask(context.config()).ifPresent(result -> {
+            context.config().setElevatorMusic(result.enabled(), result.thresholdMb());
+            context.transferManager().musicSettingsChanged();
+        });
+    }
 }
